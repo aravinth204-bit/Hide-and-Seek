@@ -25,6 +25,7 @@ const TARGET_HEIGHT = 1.65;
 interface CharacterModelProps {
   animStateRef: React.MutableRefObject<CharacterAnimState>;
   customization?: CharacterCustomization;
+  onLoaded?: () => void;
 }
 
 class CharacterErrorBoundary extends Component<
@@ -90,11 +91,16 @@ function FallbackCharacter({
 function MixamoFBXCharacter({
   animStateRef,
   customization,
+  onLoaded,
 }: CharacterModelProps) {
   const idleFbx = useFBX(IDLE_URL);
   const walkFbx = useFBX(WALK_URL);
   const runFbx = useFBX(RUN_URL);
   const jumpFbx = useFBX(JUMP_URL);
+
+  useEffect(() => {
+    onLoaded?.();
+  }, [idleFbx, onLoaded]);
 
   const mixerRef = useRef<AnimationMixer | null>(null);
   const actionsRef = useRef<Partial<Record<CharacterAnimState, AnimationAction>>>({});
@@ -181,6 +187,7 @@ function MixamoFBXCharacter({
 export function CharacterModel({
   animStateRef,
   customization,
+  onLoaded,
 }: CharacterModelProps) {
   const fallback = (
     <FallbackCharacter animStateRef={animStateRef} customization={customization} />
@@ -192,6 +199,7 @@ export function CharacterModel({
         <MixamoFBXCharacter
           animStateRef={animStateRef}
           customization={customization}
+          onLoaded={onLoaded}
         />
       </Suspense>
     </CharacterErrorBoundary>

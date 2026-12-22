@@ -532,6 +532,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [bonusPoints, setBonusPoints] = useState(0);
   const [radarHint, setRadarHint] = useState('');
   const [customization] = useState<CharacterCustomization>(DEFAULT_CUSTOMIZATION);
+  const isMobile =
+    typeof window !== 'undefined' &&
+    (window.innerWidth <= 900 || window.matchMedia('(pointer: coarse)').matches);
 
   const cycleTimeOfDay = () => {
     setTimeOfDay((cur) => (cur === 'day' ? 'sunset' : cur === 'sunset' ? 'night' : 'day'));
@@ -901,10 +904,10 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   return (
     <div className="game-viewport">
       <Canvas
-        shadows
+        shadows={!isMobile}
         camera={{ position: [0, 3.2, 6], fov: 50 }}
-        dpr={[1, 1.25]}
-        gl={{ antialias: false, powerPreference: 'high-performance' }}
+        dpr={isMobile ? [1, 1] : [1, 1.5]}
+        gl={{ antialias: !isMobile, powerPreference: 'high-performance' }}
       >
         <OfflineScene
           participantsRef={participantsRef}
@@ -1175,28 +1178,37 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         </button>
       )}
 
-      {/* Interactive Tree Climbing / Kenaru (Well) Prompt */}
+      {/* Interactive Tree Climbing / Kenaru (Well) / House / Maadi Prompt */}
       {!humanIsOut && !humanIsSeeker && (phase === 'HIDING' || phase === 'SEEKING') && (activeHidingSpot || nearSpot) && (
         <button
           type="button"
           className="spectator-bar"
-          style={{
-            cursor: 'pointer',
-            borderColor: 'rgba(34, 211, 238, 0.7)',
-            color: '#67e8f9',
-            fontWeight: 700,
+          onTouchStart={(e) => {
+            e.stopPropagation();
+            toggleHidingSpot();
           }}
           onClick={toggleHidingSpot}
+          style={{
+            cursor: 'pointer',
+            bottom: 'calc(176px + env(safe-area-inset-bottom, 0px))',
+            borderColor: 'rgba(34, 211, 238, 0.85)',
+            background: 'rgba(8, 47, 73, 0.92)',
+            color: '#67e8f9',
+            fontWeight: 700,
+            padding: '12px 18px',
+            fontSize: '0.88rem',
+            boxShadow: '0 8px 24px rgba(6, 182, 212, 0.35)',
+          }}
         >
           {activeHidingSpot
-            ? `Exit ${activeHidingSpot.label} (F)`
+            ? `Exit ${activeHidingSpot.label}`
             : nearSpot?.kind === 'well'
-            ? `Enter ${nearSpot.label} (F)`
+            ? `Enter ${nearSpot.label}`
             : nearSpot?.kind === 'house'
-            ? `Open Door → ${nearSpot.label} (F)`
+            ? `Open Door → ${nearSpot.label}`
             : nearSpot?.kind === 'maadi'
-            ? `Go Up → ${nearSpot.label} (F)`
-            : `Climb ${nearSpot?.label} (F)`}
+            ? `Go Up → ${nearSpot.label}`
+            : `Climb ${nearSpot?.label}`}
         </button>
       )}
 
