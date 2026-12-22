@@ -43,12 +43,7 @@ import { ThirdPersonCamera } from '../ThirdPersonCamera';
 import { CharacterModel } from '../CharacterModel';
 import {
   DEFAULT_CUSTOMIZATION,
-  OUTFIT_COLORS,
-  SKIN_COLORS,
-  VISOR_GLOW_COLORS,
   type CharacterCustomization,
-  type CharacterGender,
-  type HatStyle,
 } from '../characterCustomization';
 import { MobileControls } from '../../components/MobileControls';
 import type { CharacterAnimState, PlayerStateRef, TouchInputState } from '../types';
@@ -536,7 +531,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [heartPulse, setHeartPulse] = useState(0);
   const [bonusPoints, setBonusPoints] = useState(0);
   const [radarHint, setRadarHint] = useState('');
-  const [customization, setCustomization] = useState<CharacterCustomization>(DEFAULT_CUSTOMIZATION);
+  const [customization] = useState<CharacterCustomization>(DEFAULT_CUSTOMIZATION);
 
   const cycleTimeOfDay = () => {
     setTimeOfDay((cur) => (cur === 'day' ? 'sunset' : cur === 'sunset' ? 'night' : 'day'));
