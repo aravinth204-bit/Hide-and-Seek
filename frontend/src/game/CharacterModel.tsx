@@ -1,6 +1,6 @@
 import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useFBX } from '@react-three/drei';
+import { useGLTF } from '@react-three/drei';
 import {
   AnimationMixer,
   Box3,
@@ -16,10 +16,8 @@ import {
   type CharacterCustomization,
 } from './characterCustomization';
 
-const IDLE_URL = '/models/idle.fbx';
-const WALK_URL = '/models/walk.fbx';
-const RUN_URL = '/models/run.fbx';
-const JUMP_URL = '/models/jump.fbx';
+const CHARACTER_URL = '/models/character.glb';
+const ANIM_STATES: CharacterAnimState[] = ['idle', 'walk', 'run', 'jump'];
 const TARGET_HEIGHT = 1.65;
 
 interface CharacterModelProps {
@@ -39,7 +37,7 @@ class CharacterErrorBoundary extends Component<
   }
 
   componentDidCatch(error: unknown) {
-    console.warn('Character FBX failed to load, using fallback character:', error);
+    console.warn('Character model failed to load, using fallback character:', error);
   }
 
   render() {
@@ -88,26 +86,23 @@ function FallbackCharacter({
   );
 }
 
-function MixamoFBXCharacter({
+function MixamoCharacter({
   animStateRef,
   customization,
   onLoaded,
 }: CharacterModelProps) {
-  const idleFbx = useFBX(IDLE_URL);
-  const walkFbx = useFBX(WALK_URL);
-  const runFbx = useFBX(RUN_URL);
-  const jumpFbx = useFBX(JUMP_URL);
+  const { scene, animations } = useGLTF(CHARACTER_URL);
 
   useEffect(() => {
     onLoaded?.();
-  }, [idleFbx, onLoaded]);
+  }, [scene, onLoaded]);
 
   const mixerRef = useRef<AnimationMixer | null>(null);
   const actionsRef = useRef<Partial<Record<CharacterAnimState, AnimationAction>>>({});
   const currentAnimRef = useRef<CharacterAnimState>('idle');
 
   const { clonedScene, scale, offsetY } = useMemo(() => {
-    const clone = cloneSkinned(idleFbx) as Group;
+    const clone = cloneSkinned(scene) as Group;
 
     clone.traverse((child) => {
       const mesh = child as Mesh;
@@ -123,6 +118,7 @@ function MixamoFBXCharacter({
       }
     });
 
+    clone.updateMatrixWorld(true);
     const box = new Box3().setFromObject(clone);
     const size = new Vector3();
     box.getSize(size);
@@ -135,17 +131,17 @@ function MixamoFBXCharacter({
       scale: computedScale,
       offsetY: computedOffsetY,
     };
-  }, [idleFbx, customization?.outfitColor]);
+  }, [scene, customization?.outfitColor]);
 
   useEffect(() => {
     const mixer = new AnimationMixer(clonedScene);
     mixerRef.current = mixer;
 
     const actions: Partial<Record<CharacterAnimState, AnimationAction>> = {};
-    if (idleFbx.animations[0]) actions.idle = mixer.clipAction(idleFbx.animations[0]);
-    if (walkFbx.animations[0]) actions.walk = mixer.clipAction(walkFbx.animations[0]);
-    if (runFbx.animations[0]) actions.run = mixer.clipAction(runFbx.animations[0]);
-    if (jumpFbx.animations[0]) actions.jump = mixer.clipAction(jumpFbx.animations[0]);
+    for (const state of ANIM_STATES) {
+      const clip = animations.find((a) => a.name === state);
+      if (clip) actions[state] = mixer.clipAction(clip);
+    }
 
     actionsRef.current = actions;
     if (actions.idle) {
@@ -158,7 +154,7 @@ function MixamoFBXCharacter({
       mixer.uncacheRoot(clonedScene);
       mixerRef.current = null;
     };
-  }, [clonedScene, idleFbx, walkFbx, runFbx, jumpFbx]);
+  }, [clonedScene, animations]);
 
   useFrame((_state, delta) => {
     const mixer = mixerRef.current;
@@ -196,7 +192,7 @@ export function CharacterModel({
   return (
     <CharacterErrorBoundary fallback={fallback}>
       <Suspense fallback={fallback}>
-        <MixamoFBXCharacter
+        <MixamoCharacter
           animStateRef={animStateRef}
           customization={customization}
           onLoaded={onLoaded}
@@ -205,3 +201,5 @@ export function CharacterModel({
     </CharacterErrorBoundary>
   );
 }
+
+useGLTF.preload(CHARACTER_URL);

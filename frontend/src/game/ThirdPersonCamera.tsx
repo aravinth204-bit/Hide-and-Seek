@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
+import { firstHit, SIGHT_BLOCKERS } from './map/navigation';
 import type { PlayerStateRef, TouchInputState } from './types';
 
 interface ThirdPersonCameraProps {
@@ -123,11 +124,19 @@ export function ThirdPersonCamera({
       currentPosRef.current.y = MIN_CAMERA_Y;
     }
 
-    currentLookRef.current.x += (position.x - currentLookRef.current.x) * smooth;
-    currentLookRef.current.y += (position.y + LOOK_HEIGHT - currentLookRef.current.y) * smooth;
-    currentLookRef.current.z += (position.z - currentLookRef.current.z) * smooth;
+    // Aim catches up faster than the body, so a sprinting player stays on narrow screens
+    const aim = 1 - Math.exp(-dt * 25);
+    currentLookRef.current.x += (position.x - currentLookRef.current.x) * aim;
+    currentLookRef.current.y += (position.y + LOOK_HEIGHT - currentLookRef.current.y) * aim;
+    currentLookRef.current.z += (position.z - currentLookRef.current.z) * aim;
 
-    camera.position.copy(currentPosRef.current);
+    // Pull the camera in front of any wall between it and the player
+    const clear = firstHit(currentLookRef.current, currentPosRef.current, SIGHT_BLOCKERS, 0.3);
+    camera.position.lerpVectors(
+      currentLookRef.current,
+      currentPosRef.current,
+      Math.max(clear, 0.15)
+    );
     camera.lookAt(currentLookRef.current);
   });
 

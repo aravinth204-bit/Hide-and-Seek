@@ -95,8 +95,3 @@ export function GLBHouse(props: GLBHouseProps) {
     </GLBErrorBoundary>
   );
 }
-
-useGLTF.preload('/models/old_indian_village_house.glb');
-useGLTF.preload('/models/house_driveway.glb');
-useGLTF.preload('/models/old_village_house.glb');
-useGLTF.preload('/models/loly_ploy_village_house_free.glb');

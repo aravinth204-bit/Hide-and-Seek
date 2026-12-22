@@ -1,3 +1,5 @@
+import { memo } from 'react';
+import { useGLTF } from '@react-three/drei';
 import {
   BARRELS,
   BENCHES,
@@ -44,7 +46,10 @@ const TREE_MODEL_URLS = [
   '/models/tree_low_poly_lowpoly.glb',
 ];
 
-export function SmallTownMap() {
+[...HOUSE_MODEL_URLS, ...TREE_MODEL_URLS].forEach((url) => useGLTF.preload(url));
+
+// Static scene: memo keeps HUD state changes from re-rendering it
+export const SmallTownMap = memo(function SmallTownMap() {
   const size = MAP_HALF_SIZE * 2;
 
   return (
@@ -233,4 +238,4 @@ export function SmallTownMap() {
       ))}
     </group>
   );
-}
+});

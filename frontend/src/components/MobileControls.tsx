@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useReducer, useRef, useState } from 'react';
 import { ArrowUp, Crosshair, Zap } from 'lucide-react';
 import type { TouchInputState } from '../game/types';
+import { press } from './press';
 
 interface MobileControlsProps {
   touchInputRef: React.MutableRefObject<TouchInputState>;
@@ -16,7 +17,9 @@ export function MobileControls({
   onTag,
 }: MobileControlsProps) {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
-  const [sprinting, setSprinting] = useState(false);
+  // The ref is the single source of truth: the game also clears it when stamina runs out
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const sprinting = touchInputRef.current.sprint;
 
   const joystickOriginRef = useRef<{ x: number; y: number } | null>(null);
   const joystickTouchIdRef = useRef<number | null>(null);
@@ -153,11 +156,7 @@ export function MobileControls({
           <button
             type="button"
             className="mobile-btn mobile-btn-tag"
-            onTouchStart={(e) => {
-              e.stopPropagation();
-              onTag();
-            }}
-            onClick={onTag}
+            {...press(onTag)}
             aria-label="Tag nearby hider"
           >
             <Crosshair size={20} />
@@ -168,17 +167,10 @@ export function MobileControls({
         <button
           type="button"
           className={`mobile-btn mobile-btn-sprint ${sprinting ? 'active' : ''}`}
-          onTouchStart={(e) => {
-            e.stopPropagation();
-            const next = !sprinting;
-            setSprinting(next);
-            touchInputRef.current.sprint = next;
-          }}
-          onClick={() => {
-            const next = !sprinting;
-            setSprinting(next);
-            touchInputRef.current.sprint = next;
-          }}
+          {...press(() => {
+            touchInputRef.current.sprint = !touchInputRef.current.sprint;
+            rerender();
+          })}
           aria-label="Toggle sprint"
         >
           <Zap size={18} />

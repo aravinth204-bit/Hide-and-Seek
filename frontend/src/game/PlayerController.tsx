@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group } from 'three';
 import { CharacterModel } from './CharacterModel';
@@ -24,6 +24,8 @@ interface PlayerControllerProps {
   canMove?: boolean;
   overridePosition?: [number, number, number] | null;
   customization?: CharacterCustomization;
+  /** Rendered instead of the character (prop disguise) */
+  children?: ReactNode;
   touchInputRef?: React.MutableRefObject<TouchInputState>;
   onTransformUpdate?: (transform: {
     x: number;
@@ -61,6 +63,7 @@ export function PlayerController({
   canMove = true,
   overridePosition = null,
   customization,
+  children,
   touchInputRef,
   onTransformUpdate,
 }: PlayerControllerProps) {
@@ -245,7 +248,9 @@ export function PlayerController({
 
   return (
     <group ref={playerGroupRef} position={initialPosition}>
-      <CharacterModel animStateRef={animStateRef} customization={customization} />
+      {children ?? (
+        <CharacterModel animStateRef={animStateRef} customization={customization} />
+      )}
     </group>
   );
 }

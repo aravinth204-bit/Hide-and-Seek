@@ -2,10 +2,12 @@ import { useState } from 'react';
 import {
   BookOpen,
   Gamepad2,
+  Coins,
   Play,
   Settings,
   Users,
 } from 'lucide-react';
+import { loadProgress } from '../game/offline/progress';
 import { StatusIndicator } from '../components/StatusIndicator';
 import { MenuModals, type ActiveModal } from '../components/MenuModals';
 
@@ -26,6 +28,7 @@ export function HomeScreen({
   onJoinRoom,
 }: HomeScreenProps) {
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [progress] = useState(loadProgress);
 
   return (
     <div className="home-shell" style={{ justifyContent: 'center', minHeight: '100dvh' }}>
@@ -70,6 +73,15 @@ export function HomeScreen({
           <Users size={16} aria-hidden="true" />
           <span>10 Players (You + 9 Bots)</span>
         </div>
+
+        {progress.bestScore > 0 && (
+          <div className="capacity-badge">
+            <Coins size={16} aria-hidden="true" />
+            <span>
+              {progress.coins} coins • Best score {progress.bestScore}
+            </span>
+          </div>
+        )}
 
         <div className="actions-stack" style={{ width: '100%', marginTop: 6 }}>
           <button

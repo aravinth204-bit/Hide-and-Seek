@@ -34,6 +34,59 @@ export const COUNT_MAX = 50; // Eye-close count 1 -> 50
 export const HIDING_DURATION_SECONDS = 25; // Real-time seconds for 1..50 count
 export const SEEKING_DURATION_SECONDS = 180; // 3 minutes
 export const TAG_DISTANCE = 2.6;
+/** A hider in a hiding spot, or standing still as a prop, is only spotted this close */
+export const CONCEALED_VISION = 4.5;
+export const WHISTLE_POINTS = 50;
+export const WHISTLE_COOLDOWN_MS = 8000;
+
+export type Difficulty = 'easy' | 'medium' | 'hard';
+
+export const DIFFICULTIES: Record<
+  Difficulty,
+  {
+    label: string;
+    /** Seeker bots */
+    vision: number;
+    patrolSpeed: number;
+    chaseSpeed: number;
+    /** When you are the seeker */
+    seekSeconds: number;
+    radarLastSeconds: number;
+    showHiderNames: boolean;
+    scoreMultiplier: number;
+  }
+> = {
+  easy: {
+    label: 'Easy',
+    vision: 12,
+    patrolSpeed: 4.8,
+    chaseSpeed: 5.2,
+    seekSeconds: 240,
+    radarLastSeconds: 240,
+    showHiderNames: true,
+    scoreMultiplier: 1,
+  },
+  medium: {
+    label: 'Medium',
+    vision: 18,
+    patrolSpeed: 5.6,
+    chaseSpeed: 6.1,
+    seekSeconds: 180,
+    radarLastSeconds: 90,
+    showHiderNames: false,
+    scoreMultiplier: 1.5,
+  },
+  hard: {
+    label: 'Hard',
+    vision: 26,
+    patrolSpeed: 6.4,
+    chaseSpeed: 7.4,
+    seekSeconds: 150,
+    radarLastSeconds: 45,
+    showHiderNames: false,
+    scoreMultiplier: 2,
+  },
+};
 
 /**
  * Real tight hiding spots across Small Town:
@@ -87,10 +140,10 @@ export const PATROL_WAYPOINTS: [number, number][] = [
   [20, -39],
   [0, 0],
   [-24, 20],
-  [-38, 28],
+  [-44, 31],
   [-22, 41],
   [0, 22],
   [20, 20],
   [36, 26],
-  [28, 40],
+  [27, 43],
 ];

@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { Html, Sky } from '@react-three/drei';
+import { Html, Loader, PerformanceMonitor, Sky } from '@react-three/drei';
 import {
   ArrowLeft,
   Crosshair,
   Eye,
   EyeOff,
+  Coins,
   Moon,
+  Pause,
+  Play,
   Radar,
   RotateCcw,
   Shield,
@@ -37,7 +40,10 @@ import {
   INTERACTIVE_HIDING_SPOTS,
   type InteractiveHidingSpot,
 } from '../map/hidingSpots';
-import { clampToBounds, resolveHorizontalCollisions } from '../map/collision';
+import type { Point } from '../map/navigation';
+import { vibrate } from '../haptics';
+import { createBrain, stepBot, stepSeeker, type BotBrain, type SeekTarget } from './botAI';
+import { loadProgress, saveProgress, type Progress } from './progress';
 import { PlayerController } from '../PlayerController';
 import { ThirdPersonCamera } from '../ThirdPersonCamera';
 import { CharacterModel } from '../CharacterModel';
@@ -46,15 +52,20 @@ import {
   type CharacterCustomization,
 } from '../characterCustomization';
 import { MobileControls } from '../../components/MobileControls';
+import { press } from '../../components/press';
+import { isMobileDevice } from '../device';
 import type { CharacterAnimState, PlayerStateRef, TouchInputState } from '../types';
 import {
   BOT_NAMES,
   COUNT_MAX,
+  DIFFICULTIES,
   HIDING_DURATION_SECONDS,
   HIDING_SPOTS,
-  PATROL_WAYPOINTS,
   SEEKING_DURATION_SECONDS,
   TAG_DISTANCE,
+  WHISTLE_COOLDOWN_MS,
+  WHISTLE_POINTS,
+  type Difficulty,
   type OfflineParticipant,
   type OfflinePhase,
   type OfflineRole,
@@ -66,13 +77,15 @@ interface OfflineBotMeshProps {
   index: number;
   label: string;
   isSeeker: boolean;
+  showLabel: boolean;
 }
 
-function OfflineBotMesh({
+const OfflineBotMesh = memo(function OfflineBotMesh({
   participantRef,
   index,
   label,
   isSeeker,
+  showLabel,
 }: OfflineBotMeshProps) {
   const groupRef = useRef<import('three').Group>(null);
   const animStateRef = useRef<CharacterAnimState>('idle');
@@ -91,7 +104,7 @@ function OfflineBotMesh({
   return (
     <group ref={groupRef}>
       <CharacterModel animStateRef={animStateRef} />
-      <Html
+      {showLabel && <Html
         position={[0, 2.25, 0]}
         center
         distanceFactor={12}
@@ -116,10 +129,10 @@ function OfflineBotMesh({
         >
           {isSeeker ? `SEEKER • ${label}` : label}
         </div>
-      </Html>
+      </Html>}
     </group>
   );
-}
+});
 
 type DisguiseKind = 'human' | 'crate' | 'barrel' | 'bush' | 'bench';
 const DISGUISE_ORDER: DisguiseKind[] = ['human', 'crate', 'barrel', 'bush', 'bench'];
@@ -221,6 +234,9 @@ interface OfflineSceneProps {
   participantsRef: React.MutableRefObject<OfflineParticipant[]>;
   participantsSnapshot: OfflineParticipant[];
   phase: OfflinePhase;
+  difficulty: Difficulty;
+  /** A whistle seeker bots have yet to react to */
+  noiseRef: React.MutableRefObject<Point | null>;
   timeOfDay: TimeOfDay;
   humanIsSeeker: boolean;
   humanCanMove: boolean;
@@ -237,6 +253,8 @@ function OfflineScene({
   participantsRef,
   participantsSnapshot,
   phase,
+  difficulty,
+  noiseRef,
   timeOfDay,
   humanIsSeeker,
   humanCanMove,
@@ -249,16 +267,23 @@ function OfflineScene({
   onNearSpotChange,
 }: OfflineSceneProps) {
   const lighting = LIGHTING_PRESETS[timeOfDay];
+  // The scene is re-keyed every round, so the snapshot at mount holds the spawn points
+  const [spawn] = useState<[number, number, number]>(() => {
+    const me = participantsSnapshot.find((p) => p.isHuman);
+    return me ? [me.x, me.y, me.z] : [0, 0, 0];
+  });
   const flashlightRef = useRef<import('three').PointLight>(null);
   const playerStateRef = useRef<PlayerStateRef>({
-    position: { x: 0, y: 0, z: 0 },
+    position: { x: spawn[0], y: spawn[1], z: spawn[2] },
     yaw: 0,
     isGrounded: true,
     animState: 'idle',
   });
   const cameraYawRef = useRef(0);
-  const patrolIndexRef = useRef(0);
-  const tagCooldownRef = useRef(0);
+  // Offset patrol starts so two seekers cover different zones
+  const brainsRef = useRef<BotBrain[]>(
+    participantsSnapshot.map((_, i) => createBrain(i * 7))
+  );
   const lastNearSpotIdRef = useRef<string | null>(null);
 
   useFrame((_state, delta) => {
@@ -303,108 +328,58 @@ function OfflineScene({
       }
     }
 
-    if (tagCooldownRef.current > 0) {
-      tagCooldownRef.current -= dt;
-    }
+    const level = DIFFICULTIES[difficulty];
+    const seekTargets: SeekTarget[] =
+      phase === 'SEEKING'
+        ? list
+            .filter((p) => p.role === 'hider' && !p.isOut)
+            .map((p) => {
+              // Nobody can reach inside a house: a hidden human is found from its door instead
+              if (p.isHuman && activeHidingSpot) {
+                return {
+                  id: p.id,
+                  x: activeHidingSpot.interactX,
+                  y: 0,
+                  z: activeHidingSpot.interactZ,
+                  concealed: true,
+                };
+              }
+              const isProp = p.isHuman && disguise !== 'human' && p.animState === 'idle';
+              return { id: p.id, x: p.x, y: p.y, z: p.z, concealed: isProp };
+            })
+        : [];
 
-    for (let i = 0; i < list.length; i++) {
-      const bot = list[i];
-      if (bot.isHuman || bot.isOut) continue;
+    list.forEach((bot, i) => {
+      if (bot.isHuman || bot.isOut) return;
+      const brain = brainsRef.current[i];
 
-      let targetX = bot.x;
-      let targetZ = bot.z;
-      let moveSpeed = 0;
-
-      if (bot.role === 'hider') {
-        if (phase === 'HIDING') {
-          const spot = HIDING_SPOTS[bot.targetSpotIndex % HIDING_SPOTS.length];
-          targetX = spot[0];
-          const targetY = spot[1];
-          targetZ = spot[2];
-          const distToSpot = Math.hypot(targetX - bot.x, targetZ - bot.z);
-          if (distToSpot < 2.2) {
-            // Tuck cleanly into the hiding spot (up in tree / inside kenaru / behind cover)
-            bot.x = targetX;
-            bot.y = targetY;
-            bot.z = targetZ;
-            bot.animState = 'idle';
-            continue;
-          }
-          moveSpeed = 6.8;
-        } else {
-          // Stay quietly hidden (gentle idle)
-          bot.animState = 'idle';
-          continue;
+      if (bot.role === 'seeker') {
+        if (phase !== 'SEEKING') {
+          bot.animState = 'idle'; // counting at Home Base
+          return;
         }
-      } else if (bot.role === 'seeker') {
-        if (phase === 'HIDING') {
-          // Locked at Home Base counting
-          bot.x = 0;
-          bot.z = 0;
-          bot.animState = 'idle';
-          continue;
-        } else if (phase === 'SEEKING') {
-          // Look for closest alive hider within vision range (18 units)
-          let closestHider: OfflineParticipant | null = null;
-          let closestDist = Infinity;
-          for (let j = 0; j < list.length; j++) {
-            const c = list[j];
-            if (c.isOut || c.role !== 'hider') continue;
-            const d = Math.hypot(c.x - bot.x, c.z - bot.z);
-            if (d < closestDist) {
-              closestDist = d;
-              closestHider = c;
-            }
-          }
-
-          const visionRange =
-            closestHider && closestHider.isHuman && activeHidingSpot ? 4.5 : 18;
-          if (closestHider && closestDist < visionRange) {
-            targetX = closestHider.x;
-            targetZ = closestHider.z;
-            moveSpeed = 6.1;
-
-            if (closestDist <= TAG_DISTANCE && tagCooldownRef.current <= 0) {
-              tagCooldownRef.current = 0.8;
-              onBotTag(bot.id, closestHider.id);
-            }
-          } else {
-            const wp = PATROL_WAYPOINTS[patrolIndexRef.current % PATROL_WAYPOINTS.length];
-            targetX = wp[0];
-            targetZ = wp[1];
-            moveSpeed = 5.6;
-            if (Math.hypot(targetX - bot.x, targetZ - bot.z) < 2.2) {
-              patrolIndexRef.current = (patrolIndexRef.current + 1) % PATROL_WAYPOINTS.length;
-            }
-          }
-        }
+        if (noiseRef.current) brain.heard = { ...noiseRef.current };
+        const taggedId = stepSeeker(bot, brain, seekTargets, level, dt);
+        if (taggedId) onBotTag(bot.id, taggedId);
+        return;
       }
 
-      const dx = targetX - bot.x;
-      const dz = targetZ - bot.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (moveSpeed > 0 && dist > 0.6) {
-        const step = Math.min(dist, moveSpeed * dt);
-        let nx = bot.x + (dx / dist) * step;
-        let nz = bot.z + (dz / dist) * step;
-
-        const clamped = clampToBounds(nx, nz, PLAYER_ARENA_LIMIT);
-        const resolved = resolveHorizontalCollisions(
-          clamped.x,
-          bot.y,
-          clamped.z,
-          0.42,
-          SMALL_TOWN_COLLIDERS
-        );
-        bot.x = resolved.x;
-        bot.z = resolved.z;
-        bot.rotation = Math.atan2(dx, dz);
-        bot.animState = moveSpeed > 5.8 ? 'run' : 'walk';
-      } else {
+      if (phase !== 'HIDING') {
+        bot.animState = 'idle'; // stay quietly hidden
+        return;
+      }
+      const [x, y, z] = HIDING_SPOTS[bot.targetSpotIndex % HIDING_SPOTS.length];
+      if (Math.hypot(x - bot.x, z - bot.z) < 2.2) {
+        // Tuck cleanly into the hiding spot (up in tree / inside kenaru / behind cover)
+        bot.x = x;
+        bot.y = y;
+        bot.z = z;
         bot.animState = 'idle';
+      } else {
+        stepBot(bot, brain, { x, z }, 6.8, dt);
       }
-    }
+    });
+    noiseRef.current = null;
   });
 
   // Spectate first alive participant if human is out
@@ -454,8 +429,6 @@ function OfflineScene({
         <meshStandardMaterial color="#f59e0b" emissive="#f59e0b" emissiveIntensity={0.45} />
       </mesh>
 
-      <SmallTownMap />
-
       {participantsSnapshot.map((p, idx) =>
         p.isHuman ? null : (
           <OfflineBotMesh
@@ -464,44 +437,38 @@ function OfflineScene({
             index={idx}
             label={p.name}
             isSeeker={p.role === 'seeker'}
+            // Name tags show through walls: they would give hiders away to a human seeker
+            showLabel={
+              !p.isOut &&
+              (!humanIsSeeker ||
+                p.role === 'seeker' ||
+                DIFFICULTIES[difficulty].showHiderNames)
+            }
           />
         )
       )}
 
       {!humanIsOut && (
-        <>
-          <PlayerController
-            playerStateRef={playerStateRef}
-            cameraYawRef={cameraYawRef}
-            colliders={SMALL_TOWN_COLLIDERS}
-            arenaLimit={PLAYER_ARENA_LIMIT}
-            canMove={humanCanMove}
-            overridePosition={activeHidingSpot ? activeHidingSpot.hidePos : null}
-            customization={customization}
-            touchInputRef={touchInputRef}
-          />
-          {disguise !== 'human' && (
-            <group
-              position={[
-                playerStateRef.current.position.x,
-                playerStateRef.current.position.y,
-                playerStateRef.current.position.z,
-              ]}
-            >
-              <DisguiseMesh kind={disguise} />
-            </group>
-          )}
-        </>
+        <PlayerController
+          playerStateRef={playerStateRef}
+          cameraYawRef={cameraYawRef}
+          colliders={SMALL_TOWN_COLLIDERS}
+          arenaLimit={PLAYER_ARENA_LIMIT}
+          initialPosition={spawn}
+          canMove={humanCanMove}
+          overridePosition={activeHidingSpot ? activeHidingSpot.hidePos : null}
+          customization={customization}
+          touchInputRef={touchInputRef}
+        >
+          {disguise !== 'human' ? <DisguiseMesh kind={disguise} /> : undefined}
+        </PlayerController>
       )}
 
       <ThirdPersonCamera
         playerStateRef={playerStateRef}
         cameraYawRef={cameraYawRef}
-        spectatePosition={
-          spectateTarget
-            ? { x: spectateTarget.x, y: spectateTarget.y, z: spectateTarget.z }
-            : null
-        }
+        // Live object, moved every frame by the bot loop
+        spectatePosition={spectateTarget}
         touchInputRef={touchInputRef}
       />
     </>
@@ -531,10 +498,17 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [heartPulse, setHeartPulse] = useState(0);
   const [bonusPoints, setBonusPoints] = useState(0);
   const [radarHint, setRadarHint] = useState('');
+  const [round, setRound] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [whistleReady, setWhistleReady] = useState(true);
+  const [progress, setProgress] = useState(loadProgress);
+  const [result, setResult] = useState<{ score: number; coins: number; isBest: boolean } | null>(
+    null
+  );
+  const { difficulty } = progress;
   const [customization] = useState<CharacterCustomization>(DEFAULT_CUSTOMIZATION);
-  const isMobile =
-    typeof window !== 'undefined' &&
-    (window.innerWidth <= 900 || window.matchMedia('(pointer: coarse)').matches);
+  const [isMobile] = useState(isMobileDevice);
+  const [mobileDpr, setMobileDpr] = useState(1.5);
 
   const cycleTimeOfDay = () => {
     setTimeOfDay((cur) => (cur === 'day' ? 'sunset' : cur === 'sunset' ? 'night' : 'day'));
@@ -548,6 +522,10 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
   const participantsRef = useRef<OfflineParticipant[]>([]);
   const iceCountRef = useRef(0);
+  const noiseRef = useRef<Point | null>(null);
+  const timeLeftRef = useRef(HIDING_DURATION_SECONDS);
+  // Score inputs for the current round
+  const scoreRef = useRef({ tags: 0, bonus: 0, survived: null as number | null, done: false });
   const touchInputRef = useRef<TouchInputState>({
     moveX: 0,
     moveY: 0,
@@ -556,6 +534,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     lookDeltaX: 0,
     lookDeltaY: 0,
   });
+
+  const updateProgress = (next: Progress) => {
+    setProgress(next);
+    saveProgress(next);
+  };
 
   const flashEvent = useCallback((msg: string) => {
     setLastEvent(msg);
@@ -606,7 +589,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       const isHuman = idx === 0;
       const role: OfflineRole = seekerIndices.includes(idx) ? 'seeker' : 'hider';
       const angle = (idx / allIds.length) * Math.PI * 2;
-      const radius = role === 'seeker' ? 0 : 5.5;
+      // Seekers start at Home Base, a second one just beside the first
+      const radius = role === 'hider' ? 5.5 : idx === seekerIndices[0] ? 0 : 1.5;
       return {
         id,
         name: isHuman ? 'You' : BOT_NAMES[idx - 1],
@@ -625,6 +609,14 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
     participantsRef.current = roster;
     iceCountRef.current = 0;
+    noiseRef.current = null;
+    timeLeftRef.current = HIDING_DURATION_SECONDS;
+    scoreRef.current = { tags: 0, bonus: 0, survived: null, done: false };
+    touchInputRef.current.sprint = false;
+    setRound((r) => r + 1);
+    setPaused(false);
+    setWhistleReady(true);
+    setResult(null);
     setParticipants([...roster]);
     setIceCount(0);
     setWinner('');
@@ -642,6 +634,46 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     setPhase('HIDING');
   }, [seekerCount]);
 
+  const seekDuration = useCallback(
+    () =>
+      participantsRef.current[0]?.role === 'seeker'
+        ? DIFFICULTIES[difficulty].seekSeconds
+        : SEEKING_DURATION_SECONDS,
+    [difficulty]
+  );
+
+  const finishRound = useCallback(
+    (winningSide: 'SEEKER' | 'HIDERS', reason: string) => {
+      const tally = scoreRef.current;
+      if (tally.done) return;
+      tally.done = true;
+
+      const me = participantsRef.current[0];
+      const humanWon =
+        me.role === 'seeker' ? winningSide === 'SEEKER' : winningSide === 'HIDERS' && !me.isOut;
+      const effort =
+        me.role === 'seeker'
+          ? tally.tags * 50 + (humanWon ? timeLeftRef.current : 0)
+          : (tally.survived ?? seekDuration()) + tally.bonus;
+      const score = Math.round(
+        (effort + (humanWon ? 100 : 0)) * DIFFICULTIES[difficulty].scoreMultiplier
+      );
+      const coins = Math.floor(score / 10);
+
+      setResult({ score, coins, isBest: score > progress.bestScore });
+      updateProgress({
+        ...progress,
+        coins: progress.coins + coins,
+        bestScore: Math.max(progress.bestScore, score),
+      });
+      playVictory();
+      setWinner(winningSide);
+      setWinReason(reason);
+      setPhase('FINISHED');
+    },
+    [difficulty, progress, seekDuration]
+  );
+
   const tagParticipant = useCallback(
     (seekerId: string, targetId: string) => {
       const list = participantsRef.current;
@@ -653,6 +685,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       iceCountRef.current = nextIce;
       target.isOut = true;
       target.iceNumber = nextIce;
+      if (seeker.isHuman) scoreRef.current.tags += 1;
+      if (target.isHuman) scoreRef.current.survived = seekDuration() - timeLeftRef.current;
+      if (seeker.isHuman || target.isHuman) vibrate(target.isHuman ? [200, 80, 200] : 120);
 
       setIceCount(nextIce);
       setParticipants([...list]);
@@ -666,13 +701,10 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
       const remaining = list.filter((p) => p.role === 'hider' && !p.isOut).length;
       if (remaining === 0) {
-        playVictory();
-        setWinner('SEEKER');
-        setWinReason(`${seeker.name} found all 9 hiders!`);
-        setPhase('FINISHED');
+        finishRound('SEEKER', `All ${nextIce} hiders were found!`);
       }
     },
-    [flashEvent]
+    [flashEvent, finishRound, seekDuration]
   );
 
   // Human Seeker tag action
@@ -728,15 +760,44 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   }, [flashEvent]);
 
   const handleWhistle = useCallback(() => {
+    const me = participantsRef.current[0];
+    if (phase !== 'SEEKING' || !whistleReady || me.role !== 'hider' || me.isOut) return;
     playWhistle();
-    setBonusPoints((pts) => pts + 50);
-    flashEvent('Whistle Taunt! +50 Bonus Points');
-  }, [flashEvent]);
+    noiseRef.current = activeHidingSpot
+      ? { x: activeHidingSpot.interactX, z: activeHidingSpot.interactZ }
+      : { x: me.x, z: me.z };
+    scoreRef.current.bonus += WHISTLE_POINTS;
+    setBonusPoints(scoreRef.current.bonus);
+    setWhistleReady(false);
+    flashEvent(`+${WHISTLE_POINTS}! The seeker heard you. RUN!`);
+  }, [phase, whistleReady, activeHidingSpot, flashEvent]);
 
+  useEffect(() => {
+    if (whistleReady || paused) return;
+    const id = window.setTimeout(() => setWhistleReady(true), WHISTLE_COOLDOWN_MS);
+    return () => window.clearTimeout(id);
+  }, [whistleReady, paused]);
+
+  // A call or app switch pauses the match instead of letting the clock run out
+  useEffect(() => {
+    if (phase !== 'HIDING' && phase !== 'SEEKING') return;
+    const onVisibility = () => {
+      if (document.hidden) setPaused(true);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [phase]);
+
+  // The joystick unmounts while paused, so its last direction must not stick
+  useEffect(() => {
+    if (paused) Object.assign(touchInputRef.current, { moveX: 0, moveY: 0, jump: false });
+  }, [paused]);
+
+  const { radarLastSeconds } = DIFFICULTIES[difficulty];
   const handleRadarPing = useCallback(() => {
     const list = participantsRef.current;
     const me = list.find((p) => p.isHuman);
-    if (!me || me.role !== 'seeker') return;
+    if (!me || me.role !== 'seeker' || timeLeftRef.current > radarLastSeconds) return;
     let closest: OfflineParticipant | null = null;
     let bestDist = Infinity;
     for (const p of list) {
@@ -762,11 +823,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         : 'Market (SE)';
     setRadarHint(`Nearest Hider: ~${Math.round(bestDist)}m in ${zone}`);
     window.setTimeout(() => setRadarHint(''), 4000);
-  }, []);
+  }, [radarLastSeconds]);
 
   // Keyboard shortcuts: 'E' tag, 'F' climb/well, 'G' prop disguise, 'Q' whistle, 'R' radar
   useEffect(() => {
-    if (phase !== 'HIDING' && phase !== 'SEEKING') return;
+    if (paused || (phase !== 'HIDING' && phase !== 'SEEKING')) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'KeyE' && phase === 'SEEKING') {
         e.preventDefault();
@@ -787,39 +848,33 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [phase, handleHumanTag, toggleHidingSpot, cycleDisguise, handleWhistle, handleRadarPing]);
+  }, [phase, paused, handleHumanTag, toggleHidingSpot, cycleDisguise, handleWhistle, handleRadarPing]);
 
   // Countdown timer loop
   useEffect(() => {
+    if (paused) return;
     if (phase !== 'HIDING' && phase !== 'SEEKING') return;
     const interval = window.setInterval(() => {
-      if (phase === 'HIDING') {
-        playTick();
+      if (phase === 'HIDING') playTick();
+      let next = timeLeftRef.current - 1;
+      if (next <= 0 && phase === 'HIDING') {
+        next = seekDuration();
+        setPhase('SEEKING');
+      } else if (next <= 0) {
+        const survivors = participantsRef.current.filter(
+          (p) => p.role === 'hider' && !p.isOut
+        ).length;
+        finishRound('HIDERS', `${survivors} hider(s) survived!`);
       }
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          if (phase === 'HIDING') {
-            setPhase('SEEKING');
-            return SEEKING_DURATION_SECONDS;
-          }
-          const aliveHiders = participantsRef.current.filter(
-            (p) => p.role === 'hider' && !p.isOut
-          ).length;
-          playVictory();
-          setWinner('HIDERS');
-          setWinReason(`${aliveHiders} hider(s) survived!`);
-          setPhase('FINISHED');
-          return 0;
-        }
-        return prev - 1;
-      });
+      timeLeftRef.current = next;
+      setTimeLeft(next);
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [phase]);
+  }, [phase, paused, finishRound, seekDuration]);
 
   // Proximity heartbeat & screen-edge pulse for human Hider
   useEffect(() => {
-    if (phase !== 'SEEKING') {
+    if (phase !== 'SEEKING' || paused) {
       setHeartPulse(0);
       return;
     }
@@ -839,16 +894,17 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         const strength = 1 - minDist / 14;
         setHeartPulse(strength);
         playHeartbeat(strength);
+        if (strength > 0.4) vibrate(Math.round(50 * strength));
       } else {
         setHeartPulse(0);
       }
     }, 750);
     return () => window.clearInterval(hb);
-  }, [phase]);
+  }, [phase, paused]);
 
   // Stamina drain while sprinting & recovery when resting
   useEffect(() => {
-    if (phase !== 'HIDING' && phase !== 'SEEKING') return;
+    if (paused || (phase !== 'HIDING' && phase !== 'SEEKING')) return;
     let shiftHeld = false;
     const down = (e: KeyboardEvent) => {
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftHeld = true;
@@ -874,7 +930,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       window.removeEventListener('keyup', up);
       window.clearInterval(id);
     };
-  }, [phase]);
+  }, [phase, paused]);
 
   const human = participants.find((p) => p.isHuman);
   const humanIsSeeker = human?.role === 'seeker';
@@ -887,6 +943,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       : false;
 
   const canHumanTag = phase === 'SEEKING' && humanIsSeeker && !humanIsOut;
+  const totalHiders = participants.filter((p) => p.role === 'hider').length;
   const remainingHiders = participants.filter(
     (p) => p.role === 'hider' && !p.isOut
   ).length;
@@ -904,12 +961,21 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   return (
     <div className="game-viewport">
       <Canvas
+        frameloop={paused ? 'never' : 'always'}
         shadows={!isMobile}
         camera={{ position: [0, 3.2, 6], fov: 50 }}
-        dpr={isMobile ? [1, 1] : [1, 1.5]}
+        dpr={isMobile ? [1, mobileDpr] : [1, 1.5]}
         gl={{ antialias: !isMobile, powerPreference: 'high-performance' }}
       >
+        {/* Weak phones: drop to 1x resolution when FPS stays low */}
+        {isMobile && mobileDpr > 1 && (phase === 'HIDING' || phase === 'SEEKING') && (
+          <PerformanceMonitor onDecline={() => setMobileDpr(1)} />
+        )}
+        <SmallTownMap />
         <OfflineScene
+          key={round}
+          difficulty={difficulty}
+          noiseRef={noiseRef}
           participantsRef={participantsRef}
           participantsSnapshot={participants}
           phase={phase}
@@ -925,6 +991,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           onNearSpotChange={setNearSpot}
         />
       </Canvas>
+      <Loader />
 
       <div className="game-hud-top">
         <button type="button" className="hud-back-btn" onClick={onBack}>
@@ -955,6 +1022,16 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           >
             {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
           </button>
+          {(phase === 'HIDING' || phase === 'SEEKING') && (
+            <button
+              type="button"
+              className="hud-back-btn"
+              onClick={() => setPaused(true)}
+              aria-label="Pause game"
+            >
+              <Pause size={16} />
+            </button>
+          )}
           <div className="hud-title-badge">
             Offline vs Bots (10 Players) • Ice-Pice Mode
           </div>
@@ -971,6 +1048,26 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               10 Players (You + 9 Bots). First player found is{' '}
               <strong>Ice #1</strong> and becomes the next game&apos;s Seeker!
             </p>
+            <div className="phase-hint">
+              <Coins size={14} /> {progress.coins} coins • Best score {progress.bestScore}
+            </div>
+            <div
+              role="group"
+              aria-label="Difficulty"
+              style={{ display: 'flex', gap: 8, width: '100%', justifyContent: 'center' }}
+            >
+              {(Object.keys(DIFFICULTIES) as Difficulty[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={difficulty === d}
+                  className={`toggle-btn ${difficulty === d ? 'active' : ''}`}
+                  onClick={() => updateProgress({ ...progress, difficulty: d })}
+                >
+                  {DIFFICULTIES[d].label}
+                </button>
+              ))}
+            </div>
             <div style={{ display: 'flex', gap: 8, width: '100%', justifyContent: 'center' }}>
               <button
                 type="button"
@@ -1041,7 +1138,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               {countProgress} / {COUNT_MAX}
             </div>
             <p className="winner-reason">
-              9 Bots are hiding across Small Town! Get ready to find Ice #1 → #9.
+              {totalHiders} Bots are hiding across Small Town! Get ready to find them all.
             </p>
           </div>
         </div>
@@ -1070,7 +1167,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               {phase}: {phase === 'HIDING' ? `Count ${countProgress}/${COUNT_MAX}` : `${timeLeft}s`}
             </span>
             <span className="hiders-pill">
-              {remainingHiders} Left • {iceCount}/9 Iced
+              {remainingHiders} Left • {iceCount}/{totalHiders} Iced
             </span>
           </div>
           {lastEvent && <div className="tag-toast">{lastEvent}</div>}
@@ -1099,7 +1196,6 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           style={{
             position: 'absolute',
             left: '50%',
-            bottom: 'calc(112px + env(safe-area-inset-bottom, 0px))',
             transform: 'translateX(-50%)',
             zIndex: 12,
             display: 'flex',
@@ -1109,6 +1205,19 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
             maxWidth: '92vw',
           }}
         >
+          {!humanIsSeeker && (activeHidingSpot || nearSpot) && (
+            <button type="button" className="hide-spot-btn" {...press(toggleHidingSpot)}>
+              {activeHidingSpot
+                ? `Exit ${activeHidingSpot.label}`
+                : nearSpot?.kind === 'well'
+                ? `Enter ${nearSpot.label}`
+                : nearSpot?.kind === 'house'
+                ? `Open Door → ${nearSpot.label}`
+                : nearSpot?.kind === 'maadi'
+                ? `Go Up → ${nearSpot.label}`
+                : `Climb ${nearSpot?.label}`}
+            </button>
+          )}
           {radarHint && <div className="tag-toast">{radarHint}</div>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
             {!humanIsSeeker && (
@@ -1117,30 +1226,31 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
                   type="button"
                   className="hud-back-btn"
                   style={{ fontSize: '0.76rem', padding: '6px 12px' }}
-                  onClick={cycleDisguise}
+                  {...press(cycleDisguise)}
                 >
                   <Sparkles size={14} color="#22d3ee" />
-                  Prop: {disguise.toUpperCase()} (G)
+                  Prop: {disguise.toUpperCase()}{isMobile ? '' : ' (G)'}
                 </button>
                 <button
                   type="button"
                   className="hud-back-btn"
                   style={{ fontSize: '0.76rem', padding: '6px 12px' }}
-                  onClick={handleWhistle}
+                  disabled={phase !== 'SEEKING' || !whistleReady}
+                  {...press(handleWhistle)}
                 >
-                  Whistle +50 (Q) {bonusPoints > 0 ? `[${bonusPoints}]` : ''}
+                  Whistle +50{isMobile ? '' : ' (Q)'} {bonusPoints > 0 ? `[${bonusPoints}]` : ''}
                 </button>
               </>
             )}
-            {humanIsSeeker && phase === 'SEEKING' && timeLeft <= 60 && (
+            {humanIsSeeker && phase === 'SEEKING' && timeLeft <= radarLastSeconds && (
               <button
                 type="button"
                 className="hud-back-btn"
                 style={{ fontSize: '0.76rem', padding: '6px 12px', borderColor: '#facc15', color: '#fef08a' }}
-                onClick={handleRadarPing}
+                {...press(handleRadarPing)}
               >
                 <Radar size={14} />
-                Radar Ping (R)
+                Radar Ping{isMobile ? '' : ' (R)'}
               </button>
             )}
           </div>
@@ -1178,45 +1288,30 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         </button>
       )}
 
-      {/* Interactive Tree Climbing / Kenaru (Well) / House / Maadi Prompt */}
-      {!humanIsOut && !humanIsSeeker && (phase === 'HIDING' || phase === 'SEEKING') && (activeHidingSpot || nearSpot) && (
-        <button
-          type="button"
-          className="spectator-bar"
-          onTouchStart={(e) => {
-            e.stopPropagation();
-            toggleHidingSpot();
-          }}
-          onClick={toggleHidingSpot}
-          style={{
-            cursor: 'pointer',
-            bottom: 'calc(176px + env(safe-area-inset-bottom, 0px))',
-            borderColor: 'rgba(34, 211, 238, 0.85)',
-            background: 'rgba(8, 47, 73, 0.92)',
-            color: '#67e8f9',
-            fontWeight: 700,
-            padding: '12px 18px',
-            fontSize: '0.88rem',
-            boxShadow: '0 8px 24px rgba(6, 182, 212, 0.35)',
-          }}
-        >
-          {activeHidingSpot
-            ? `Exit ${activeHidingSpot.label}`
-            : nearSpot?.kind === 'well'
-            ? `Enter ${nearSpot.label}`
-            : nearSpot?.kind === 'house'
-            ? `Open Door → ${nearSpot.label}`
-            : nearSpot?.kind === 'maadi'
-            ? `Go Up → ${nearSpot.label}`
-            : `Climb ${nearSpot?.label}`}
-        </button>
+      {!paused && (
+        <MobileControls
+          touchInputRef={touchInputRef}
+          canTag={canHumanTag}
+          onTag={handleHumanTag}
+        />
       )}
 
-      <MobileControls
-        touchInputRef={touchInputRef}
-        canTag={canHumanTag}
-        onTag={handleHumanTag}
-      />
+      {paused && (
+        <div className="winner-backdrop">
+          <div className="winner-card">
+            <Pause size={36} color="#22d3ee" />
+            <h2 className="winner-title">Paused</h2>
+            <div className="winner-actions">
+              <button type="button" className="lobby-ready-btn" onClick={() => setPaused(false)}>
+                <Play size={15} /> Resume
+              </button>
+              <button type="button" className="lobby-leave-btn" onClick={onBack}>
+                Quit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Finish / Ice Scoreboard Overlay */}
       {phase === 'FINISHED' && (
@@ -1227,6 +1322,12 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               {winner === 'SEEKER' ? 'SEEKER WINS!' : 'HIDERS WIN!'}
             </h2>
             <p className="winner-reason">{winReason}</p>
+            {result && (
+              <div className="phase-hint">
+                Score <strong>{result.score}</strong> • +{result.coins} coins •{' '}
+                {result.isBest ? 'NEW BEST!' : `Best ${progress.bestScore}`}
+              </div>
+            )}
             {iceOnePlayer && (
               <div className="phase-hint" style={{ borderColor: '#f59e0b', color: '#fde68a' }}>
                 Next Game Seeker: <strong>{iceOnePlayer.name} (Ice #1)</strong>

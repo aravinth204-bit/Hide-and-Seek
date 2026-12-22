@@ -17,7 +17,7 @@
   justify-content: space-between;
   gap: 12px;
   pointer-events: none;
-  z-index: 10;
+  z-index: 12; /* above .touch-look-zone, or taps never reach the buttons */
 }
 
 .hud-back-btn {
@@ -635,4 +635,41 @@
     right: 12px;
     gap: 8px;
   }
+}
+
+.offline-bottom-hud {
+  bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+}
+
+.hide-spot-btn {
+  padding: 12px 18px;
+  border-radius: 9999px;
+  background: rgba(8, 47, 73, 0.92);
+  border: 1px solid rgba(34, 211, 238, 0.85);
+  color: #67e8f9;
+  font-size: 0.88rem;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(6, 182, 212, 0.35);
+}
+
+/* Phone in landscape: use the free space between joystick and buttons */
+@media (max-height: 500px) {
+  .offline-bottom-hud {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .hud-title-badge {
+    display: none;
+  }
+}
+
+/* Tall cards must scroll on phones held in landscape */
+.winner-card {
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.hud-back-btn:disabled {
+  opacity: 0.45;
 }

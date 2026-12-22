@@ -7,6 +7,7 @@ import { GameHUD } from '../components/GameHUD';
 import { MobileControls } from '../components/MobileControls';
 import type { LobbySnapshot } from '../game/network/colyseusClient';
 import type { CharacterAnimState, TouchInputState } from '../game/types';
+import { isMobileDevice } from '../game/device';
 import '../styles/game.css';
 
 interface CharacterTestPageProps {
@@ -40,6 +41,7 @@ export function CharacterTestPage({
   onLeaveRoom,
   onLocalTransform,
 }: CharacterTestPageProps) {
+  const [isMobile] = useState(isMobileDevice);
   const [spectateIndex, setSpectateIndex] = useState(0);
   const touchInputRef = useRef<TouchInputState>({
     moveX: 0,
@@ -75,9 +77,10 @@ export function CharacterTestPage({
   return (
     <div className="game-viewport">
       <Canvas
-        shadows
+        shadows={!isMobile}
         camera={{ position: [initialPosition[0], 3.2, initialPosition[2] + 6], fov: 50 }}
-        dpr={[1, 2]}
+        dpr={isMobile ? [1, 1.5] : [1, 2]}
+        gl={{ antialias: !isMobile, powerPreference: 'high-performance' }}
       >
         <TestScene
           remotePlayers={remotePlayers}

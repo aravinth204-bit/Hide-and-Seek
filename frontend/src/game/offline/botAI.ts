@@ -1,0 +1,157 @@
+import { clampToBounds, resolveHorizontalCollisions } from '../map/collision';
+import { canSee, findPath, isPathClear, type Point } from '../map/navigation';
+import { PLAYER_ARENA_LIMIT, SMALL_TOWN_COLLIDERS } from '../map/smallTownData';
+import {
+  CONCEALED_VISION,
+  PATROL_WAYPOINTS,
+  TAG_DISTANCE,
+  type DIFFICULTIES,
+  type Difficulty,
+  type OfflineParticipant,
+} from './offlineTypes';
+
+const BOT_RADIUS = 0.42;
+const WAYPOINT_REACHED = 0.35;
+const REPATH_DISTANCE = 2;
+
+export interface BotBrain {
+  path: Point[];
+  pathGoal: Point | null;
+  patrolIndex: number;
+  tagCooldown: number;
+  /** Last place a hider was seen */
+  suspect: Point | null;
+  /** Where a whistle came from: goes there first, ignoring anyone out of arm's reach */
+  heard: Point | null;
+}
+
+export const createBrain = (patrolIndex: number): BotBrain => ({
+  path: [],
+  pathGoal: null,
+  patrolIndex,
+  tagCooldown: 0,
+  suspect: null,
+  heard: null,
+});
+
+/** Walks one step toward the goal around obstacles. Returns false once it can get no closer. */
+export function stepBot(
+  bot: OfflineParticipant,
+  brain: BotBrain,
+  goal: Point,
+  speed: number,
+  dt: number
+): boolean {
+  let target: Point = goal;
+
+  if (isPathClear(bot, goal)) {
+    brain.path = [];
+    brain.pathGoal = null;
+  } else {
+    if (
+      !brain.pathGoal ||
+      Math.hypot(brain.pathGoal.x - goal.x, brain.pathGoal.z - goal.z) > REPATH_DISTANCE
+    ) {
+      brain.path = findPath(bot, goal);
+      brain.pathGoal = { x: goal.x, z: goal.z };
+    }
+    while (
+      brain.path.length > 0 &&
+      Math.hypot(brain.path[0].x - bot.x, brain.path[0].z - bot.z) < WAYPOINT_REACHED
+    ) {
+      brain.path.shift();
+    }
+    if (brain.path.length === 0) {
+      bot.animState = 'idle';
+      return false;
+    }
+    target = brain.path[0];
+  }
+
+  const dx = target.x - bot.x;
+  const dz = target.z - bot.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.1) {
+    bot.animState = 'idle';
+    return false;
+  }
+
+  const step = Math.min(dist, speed * dt);
+  const clamped = clampToBounds(
+    bot.x + (dx / dist) * step,
+    bot.z + (dz / dist) * step,
+    PLAYER_ARENA_LIMIT
+  );
+  const resolved = resolveHorizontalCollisions(
+    clamped.x,
+    bot.y,
+    clamped.z,
+    BOT_RADIUS,
+    SMALL_TOWN_COLLIDERS
+  );
+  bot.x = resolved.x;
+  bot.z = resolved.z;
+  bot.rotation = Math.atan2(dx, dz);
+  bot.animState = speed > 5.8 ? 'run' : 'walk';
+  return true;
+}
+
+export interface SeekTarget extends Point {
+  id: string;
+  y: number;
+  concealed: boolean;
+}
+
+/** One frame of a seeker bot: chase who it sees, else check the last clue, else patrol. Returns a tagged id. */
+export function stepSeeker(
+  bot: OfflineParticipant,
+  brain: BotBrain,
+  hiders: SeekTarget[],
+  level: (typeof DIFFICULTIES)[Difficulty],
+  dt: number
+): string | null {
+  brain.tagCooldown = Math.max(0, brain.tagCooldown - dt);
+
+  let seen: SeekTarget | null = null;
+  let seenDist = Infinity;
+  for (const h of hiders) {
+    const d = Math.hypot(h.x - bot.x, h.z - bot.z);
+    const range = brain.heard
+      ? TAG_DISTANCE
+      : h.concealed
+      ? CONCEALED_VISION
+      : level.vision;
+    if (d < range && d < seenDist && canSee(h, bot)) {
+      seen = h;
+      seenDist = d;
+    }
+  }
+
+  if (seen) {
+    brain.suspect = { x: seen.x, z: seen.z };
+    if (seenDist <= TAG_DISTANCE && brain.tagCooldown <= 0) {
+      brain.tagCooldown = 0.8;
+      brain.suspect = null;
+      return seen.id;
+    }
+    stepBot(bot, brain, seen, level.chaseSpeed, dt);
+    return null;
+  }
+
+  if (brain.heard) {
+    const near = Math.hypot(brain.heard.x - bot.x, brain.heard.z - bot.z) < 1.5;
+    if (near || !stepBot(bot, brain, brain.heard, level.chaseSpeed, dt)) brain.heard = null;
+    return null;
+  }
+
+  if (brain.suspect) {
+    const near = Math.hypot(brain.suspect.x - bot.x, brain.suspect.z - bot.z) < 1.5;
+    if (near || !stepBot(bot, brain, brain.suspect, level.chaseSpeed, dt)) brain.suspect = null;
+    return null;
+  }
+
+  const [x, z] = PATROL_WAYPOINTS[brain.patrolIndex % PATROL_WAYPOINTS.length];
+  const arrived = Math.hypot(x - bot.x, z - bot.z) < 2.2;
+  if (arrived || !stepBot(bot, brain, { x, z }, level.patrolSpeed, dt)) brain.patrolIndex++;
+  return null;
+}
