@@ -27,15 +27,21 @@ import {
   Rock,
   ShippingContainer,
   StreetLamp,
-  Tree,
 } from './props';
 import { GLBHouse } from './GLBHouse';
 
 const HOUSE_MODEL_URLS = [
-  '/models/indian_house_old.glb',
-  '/models/gubuk.glb',
-  '/models/indian_house_old.glb',
-  '/models/gubuk.glb',
+  '/models/old_indian_village_house.glb',
+  '/models/house_driveway.glb',
+  '/models/old_village_house.glb',
+  '/models/loly_ploy_village_house_free.glb',
+];
+
+const TREE_MODEL_URLS = [
+  '/models/anime_nature_tree_01.glb',
+  '/models/jabami_anime_tree_v1.glb',
+  '/models/jabami_anime_tree_v2.glb',
+  '/models/tree_low_poly_lowpoly.glb',
 ];
 
 export function SmallTownMap() {
@@ -209,9 +215,15 @@ export function SmallTownMap() {
         <MarketStall key={s.id} def={s} />
       ))}
 
-      {/* Shared Nature & Street Props */}
-      {TREES.map((t) => (
-        <Tree key={t.id} def={t} />
+      {/* Shared Nature & Street Props (Real Lightweight GLB Trees) */}
+      {TREES.map((t, idx) => (
+        <GLBHouse
+          key={t.id}
+          url={TREE_MODEL_URLS[idx % TREE_MODEL_URLS.length]}
+          position={t.position}
+          targetWidth={3.6 * (t.scale ?? 1)}
+          targetHeight={5.8 * (t.scale ?? 1)}
+        />
       ))}
       {BUSHES.map((b) => (
         <Bush key={b.id} def={b} />

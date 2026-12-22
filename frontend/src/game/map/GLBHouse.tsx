@@ -96,5 +96,7 @@ export function GLBHouse(props: GLBHouseProps) {
   );
 }
 
-useGLTF.preload('/models/gubuk.glb');
-useGLTF.preload('/models/indian_house_old.glb');
+useGLTF.preload('/models/old_indian_village_house.glb');
+useGLTF.preload('/models/house_driveway.glb');
+useGLTF.preload('/models/old_village_house.glb');
+useGLTF.preload('/models/loly_ploy_village_house_free.glb');
