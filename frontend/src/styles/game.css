@@ -616,3 +616,23 @@
     padding: 20px 16px;
   }
 }
+
+/* Dynamic viewport height & safe-area polish for mobile browsers */
+.game-viewport {
+  height: 100dvh;
+}
+
+@media (max-width: 768px) {
+  .virtual-joystick {
+    bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+    left: 14px;
+    width: 96px;
+    height: 96px;
+  }
+
+  .mobile-actions {
+    bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+    right: 12px;
+    gap: 8px;
+  }
+}

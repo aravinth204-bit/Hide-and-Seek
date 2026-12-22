@@ -427,7 +427,7 @@ function OfflineScene({
         intensity={lighting.sunIntensity}
         color={lighting.sunColor}
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[1024, 1024]}
         shadow-camera-left={-55}
         shadow-camera-right={55}
         shadow-camera-top={55}
@@ -900,7 +900,12 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
   return (
     <div className="game-viewport">
-      <Canvas shadows camera={{ position: [0, 3.2, 6], fov: 50 }} dpr={[1, 2]}>
+      <Canvas
+        shadows
+        camera={{ position: [0, 3.2, 6], fov: 50 }}
+        dpr={[1, 1.25]}
+        gl={{ antialias: false, powerPreference: 'high-performance' }}
+      >
         <OfflineScene
           participantsRef={participantsRef}
           participantsSnapshot={participants}
@@ -1087,16 +1092,18 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       {/* Stamina Bar + Quick Action Buttons */}
       {(phase === 'HIDING' || phase === 'SEEKING') && !humanIsOut && (
         <div
+          className="offline-bottom-hud"
           style={{
             position: 'absolute',
             left: '50%',
-            bottom: 18,
+            bottom: 'calc(112px + env(safe-area-inset-bottom, 0px))',
             transform: 'translateX(-50%)',
             zIndex: 12,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: 8,
+            gap: 6,
+            maxWidth: '92vw',
           }}
         >
           {radarHint && <div className="tag-toast">{radarHint}</div>}
