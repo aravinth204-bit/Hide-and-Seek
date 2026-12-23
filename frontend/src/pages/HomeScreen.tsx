@@ -8,6 +8,7 @@ import {
   Shirt,
   Users,
 } from 'lucide-react';
+import { Credits } from '../components/Credits';
 import { InstallButton } from '../components/InstallButton';
 import { SkinShop } from '../components/SkinShop';
 import { loadProgress, saveProgress } from '../game/offline/progress';
@@ -129,6 +130,7 @@ export function HomeScreen({
           <InstallButton />
         </div>
       </main>
+      <Credits />
 
       <SkinShop
         isOpen={shopOpen}

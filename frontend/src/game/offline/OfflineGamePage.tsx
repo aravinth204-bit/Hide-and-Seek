@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, Loader, PerformanceMonitor, Sky } from '@react-three/drei';
 import {
@@ -34,6 +34,7 @@ import {
 } from '../audio/soundEffects';
 import { startMusic, stopMusic } from '../audio/music';
 import { GRAPHICS, getSettings } from '../settings';
+import { Animals } from '../map/Animals';
 import { MiniMap } from '../map/MiniMap';
 import { SmallTownMap } from '../map/SmallTownMap';
 import {
@@ -1152,6 +1153,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           <PerformanceMonitor onDecline={() => setMaxDpr(1)} />
         )}
         <SmallTownMap />
+        <Suspense fallback={null}>
+          <Animals peopleRef={participantsRef} />
+        </Suspense>
         <OfflineScene
           key={round}
           difficulty={difficulty}

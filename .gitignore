@@ -28,3 +28,11 @@ frontend/public/models/south_indian_house.glb
 frontend/public/models/chibi.glb
 frontend/src/assets/*.glb
 frontend/src/assets/*.fbx
+
+# Original animal downloads; the game uses the small versions in models/animals/
+frontend/public/models/an_animated_cat.glb
+frontend/public/models/cat_by_sumpitueslag.glb
+frontend/public/models/chicken_-_stylized_3d_model.glb
+frontend/public/models/dog.glb
+frontend/public/models/low_poly_realistic_rat_3d_model_free.glb
+frontend/public/models/realistic_common_quail_bird_3d_model_free.glb

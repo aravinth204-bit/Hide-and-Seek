@@ -16,6 +16,12 @@ const FILES = [
   '/models/jabami_anime_tree_v1.glb',
   '/models/jabami_anime_tree_v2.glb',
   '/models/tree_low_poly_lowpoly.glb',
+  '/models/animals/dog.glb',
+  '/models/animals/cat.glb',
+  '/models/animals/cat-sitting.glb',
+  '/models/animals/chicken.glb',
+  '/models/animals/quail.glb',
+  '/models/animals/rat.glb',
 ];
 
 /** Stores the page only once its scripts and styles are stored too, then drops old builds. */

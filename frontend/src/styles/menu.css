@@ -642,3 +642,29 @@
 .skin-card:disabled {
   opacity: 0.55;
 }
+
+.credits-link {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: #94a3b8;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.credits-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-left: 18px;
+  text-align: left;
+  font-size: 0.85rem;
+}
+
+.credits-list a {
+  color: #67e8f9;
+}
