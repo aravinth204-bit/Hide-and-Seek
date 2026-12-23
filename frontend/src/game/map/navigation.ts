@@ -66,6 +66,8 @@ export function canSee(target: Point3, viewer: Point3): boolean {
 const HALF = Math.floor(PLAYER_ARENA_LIMIT);
 const SIZE = HALF * 2 + 1;
 const CLEARANCE = 0.5; // bot radius (0.42) plus a little slack
+// Under the bot radius: from inside the padding, a line through the wall would look clear
+const LINE_CLEARANCE = 0.4;
 
 const blocked = new Uint8Array(SIZE * SIZE);
 for (let row = 0; row < SIZE; row++) {
@@ -105,7 +107,7 @@ function nearestFreeCell(p: Point): number {
 
 export function isPathClear(from: Point, to: Point): boolean {
   return (
-    firstHit({ ...from, y: 0.5 }, { ...to, y: 0.5 }, SMALL_TOWN_COLLIDERS, CLEARANCE - 0.05) === 1
+    firstHit({ ...from, y: 0.5 }, { ...to, y: 0.5 }, SMALL_TOWN_COLLIDERS, LINE_CLEARANCE) === 1
   );
 }
 

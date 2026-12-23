@@ -11,7 +11,7 @@ import {
   type OfflineParticipant,
 } from './offlineTypes';
 
-const BOT_RADIUS = 0.42;
+export const BOT_RADIUS = 0.42;
 const WAYPOINT_REACHED = 0.35;
 const REPATH_DISTANCE = 2;
 
@@ -28,6 +28,10 @@ export interface BotBrain {
   /** Hiders: times it already ran, and seconds since it noticed a seeker */
   fleesUsed: number;
   noticedFor: number;
+  /** Hiders: frozen friend it is on the way to free */
+  rescueId: string | null;
+  /** Seekers: ice to check on before the next patrol point */
+  guard: Point | null;
 }
 
 export const createBrain = (patrolIndex: number): BotBrain => ({
@@ -40,6 +44,8 @@ export const createBrain = (patrolIndex: number): BotBrain => ({
   heard: null,
   fleesUsed: 0,
   noticedFor: 0,
+  rescueId: null,
+  guard: null,
 });
 
 /** Walks one step toward the goal around obstacles. Returns false once it can get no closer. */
@@ -115,6 +121,7 @@ export function stepSeeker(
   bot: OfflineParticipant,
   brain: BotBrain,
   hiders: SeekTarget[],
+  ice: Point[],
   level: (typeof DIFFICULTIES)[Difficulty],
   dt: number
 ): string | null {
@@ -166,18 +173,30 @@ export function stepSeeker(
     return null;
   }
 
-  const [x, z] = PATROL_WAYPOINTS[brain.patrolIndex % PATROL_WAYPOINTS.length];
-  const arrived = Math.hypot(x - bot.x, z - bot.z) < 2.2;
-  if (arrived || !stepBot(bot, brain, { x, z }, level.patrolSpeed, dt)) brain.patrolIndex++;
+  const [wx, wz] = PATROL_WAYPOINTS[brain.patrolIndex % PATROL_WAYPOINTS.length];
+  const goal = brain.guard ?? { x: wx, z: wz };
+  const arrived = Math.hypot(goal.x - bot.x, goal.z - bot.z) < 2.2;
+  if (arrived || !stepBot(bot, brain, goal, level.patrolSpeed, dt)) {
+    if (brain.guard) brain.guard = null;
+    else {
+      brain.patrolIndex++;
+      if (ice.length > 0 && Math.random() < level.guardChance) {
+        const { x, z } = ice[Math.floor(Math.random() * ice.length)];
+        brain.guard = { x, z };
+      }
+    }
+  }
   return null;
 }
 
 const HIDE_REACHED = 2.2;
+const CLIMB_REACH = 3.5;
+const HELP_DISTANCE = 1.6;
 /** Time a hider takes to react: enough for a fast seeker to win the ambush */
 const REACTION_SECONDS = 0.45;
 
 /** A free spot well away from the seeker that does not mean running past it */
-function pickEscapeSpot(bot: OfflineParticipant, seeker: Point, taken: number[]): number | null {
+export function pickEscapeSpot(bot: OfflineParticipant, seeker: Point, taken: number[]): number | null {
   const awayX = bot.x - seeker.x;
   const awayZ = bot.z - seeker.z;
   const options = HIDING_SPOTS.map(([x, , z], index) => ({
@@ -194,17 +213,39 @@ function pickEscapeSpot(bot: OfflineParticipant, seeker: Point, taken: number[])
 
 /**
  * One frame of a hider bot: walk to its spot and tuck in, or bolt to a new one when a seeker
- * it can see gets close. Returns true on the frame it starts running.
+ * it can see gets close. With a `friend` to free, it goes there first unless a seeker turns up.
+ * Returns true on the frame it starts running.
  */
 export function stepHider(
   bot: OfflineParticipant,
   brain: BotBrain,
   seekers: OfflineParticipant[],
   takenSpots: number[],
+  friend: OfflineParticipant | null,
   level: (typeof DIFFICULTIES)[Difficulty],
   dt: number
 ): boolean {
   let bolted = false;
+
+  if (friend) {
+    const threat = seekers.find(
+      (s) => Math.hypot(s.x - bot.x, s.z - bot.z) < level.fleeRange && canSee(bot, s)
+    );
+    const arrived = Math.hypot(friend.x - bot.x, friend.z - bot.z) < HELP_DISTANCE;
+    if (!threat && arrived) {
+      bot.animState = 'idle';
+      return false;
+    }
+    if (!threat && stepBot(bot, brain, friend, level.fleeSpeed, dt)) return false;
+    // Give up for now; someone may try again after another delay
+    brain.rescueId = null;
+    friend.frozenFor = 0;
+    if (threat) {
+      bot.targetSpotIndex = pickEscapeSpot(bot, threat, takenSpots) ?? bot.targetSpotIndex;
+      bolted = true;
+    }
+  }
+
   let [x, y, z] = HIDING_SPOTS[bot.targetSpotIndex % HIDING_SPOTS.length];
   const isTucked = bot.x === x && bot.z === z;
 
@@ -228,14 +269,15 @@ export function stepHider(
     }
   }
 
-  if (Math.hypot(x - bot.x, z - bot.z) < HIDE_REACHED) {
+  const left = Math.hypot(x - bot.x, z - bot.z);
+  const speed = seekers.length > 0 ? level.fleeSpeed : 6.8;
+  // Paths to a tree can end just out of reach of its trunk: that is close enough to climb
+  if (left < HIDE_REACHED || (!stepBot(bot, brain, { x, z }, speed, dt) && left < CLIMB_REACH)) {
     // Tuck cleanly into the hiding spot (up in tree / inside kenaru / behind cover)
     bot.x = x;
     bot.y = y;
     bot.z = z;
     bot.animState = 'idle';
-  } else {
-    stepBot(bot, brain, { x, z }, seekers.length > 0 ? level.fleeSpeed : 6.8, dt);
   }
   return bolted;
 }

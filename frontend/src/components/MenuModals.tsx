@@ -346,6 +346,18 @@ export function MenuModals({
           <li className="rule-item">
             <Sparkles size={18} className="rule-icon" />
             <div>
+              <div className="rule-title">Freeze Tag</div>
+              <div className="rule-desc">
+                A caught Hider turns to ice. Stand next to them for 2 seconds to set them free (+75).
+                Blue dots on the mini-map show frozen players. Each player can be freed once: caught
+                again, the ice stays. Seekers win when everyone is frozen. Prefer the old rules? Pick
+                Classic before the match.
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
               <div className="rule-title">Power-ups</div>
               <div className="rule-desc">
                 Run into a glowing gem. Hiders get Speed, Invisible or Freeze Seekers; Seekers get

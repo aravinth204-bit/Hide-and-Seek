@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { POWERS, type PowerState } from '../offline/powerUps';
-import type { OfflineParticipant } from '../offline/offlineTypes';
+import { BOT_NAMES, type OfflineParticipant } from '../offline/offlineTypes';
+import { canBeFreed } from '../offline/freezeTag';
 import { INTERACTIVE_HIDING_SPOTS } from './hidingSpots';
 import { MAP_HALF_SIZE, SMALL_TOWN_COLLIDERS, TREES } from './smallTownData';
 
@@ -23,6 +24,7 @@ export const MiniMap = memo(function MiniMap({
 }: MiniMapProps) {
   const meRef = useRef<SVGPathElement>(null);
   const seekersRef = useRef<SVGGElement>(null);
+  const iceRef = useRef<SVGGElement>(null);
   const pickupsRef = useRef<SVGGElement>(null);
 
   useEffect(() => {
@@ -40,6 +42,15 @@ export const MiniMap = memo(function MiniMap({
         const s = seekers[i];
         dot.setAttribute('visibility', s ? 'visible' : 'hidden');
         if (s) dot.setAttribute('transform', `translate(${s.x.toFixed(1)} ${s.z.toFixed(1)})`);
+      });
+      Array.from(iceRef.current?.children ?? []).forEach((dot, i) => {
+        const p = participantsRef.current[i];
+        const shown = p && canBeFreed(p);
+        dot.setAttribute('visibility', shown ? 'visible' : 'hidden');
+        if (!shown) return;
+        dot.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.z.toFixed(1)})`);
+        // Blinks while someone is being freed
+        dot.setAttribute('fill', p.thaw > 0 && Date.now() % 400 < 200 ? '#fff' : '#3b82f6');
       });
       Array.from(pickupsRef.current?.children ?? []).forEach((mark, i) => {
         const pickup = powersRef.current.pickups[i];
@@ -90,6 +101,11 @@ export const MiniMap = memo(function MiniMap({
       <g ref={pickupsRef} stroke="#fff" strokeWidth={0.8}>
         {[0, 1, 2].map((i) => (
           <rect key={i} x={-2.6} y={-2.6} width={5.2} height={5.2} visibility="hidden" />
+        ))}
+      </g>
+      <g ref={iceRef} stroke="#fff" strokeWidth={0.8}>
+        {Array.from({ length: BOT_NAMES.length + 1 }, (_, i) => (
+          <circle key={i} r={2.8} visibility="hidden" />
         ))}
       </g>
       {showSeekers && (

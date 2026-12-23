@@ -47,6 +47,17 @@ import {
 import type { Point } from '../map/navigation';
 import { vibrate } from '../haptics';
 import { createBrain, stepHider, stepSeeker, type BotBrain, type SeekTarget } from './botAI';
+import {
+  FREEZE_EXTRA_SECONDS,
+  RESCUE_DISTANCE,
+  RESCUE_POINTS,
+  canBeFreed,
+  freeze,
+  stepRescues,
+  type GameMode,
+  type RescueEvent,
+} from './freezeTag';
+import { IceBlocks } from './IceBlocks';
 import { PowerUpPickups } from './PowerUpPickups';
 import {
   POWERS,
@@ -89,6 +100,8 @@ interface OfflineBotMeshProps {
   label: string;
   isSeeker: boolean;
   showLabel: boolean;
+  /** Freeze mode: stays in the world as ice instead of disappearing */
+  staysWhenOut: boolean;
 }
 
 const OfflineBotMesh = memo(function OfflineBotMesh({
@@ -97,6 +110,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
   label,
   isSeeker,
   showLabel,
+  staysWhenOut,
 }: OfflineBotMeshProps) {
   const groupRef = useRef<import('three').Group>(null);
   const animStateRef = useRef<CharacterAnimState>('idle');
@@ -106,7 +120,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
     const g = groupRef.current;
     if (!p || !g) return;
 
-    g.visible = !p.isOut;
+    g.visible = !p.isOut || staysWhenOut;
     g.position.set(p.x, p.y, p.z);
     g.rotation.y = p.rotation;
     animStateRef.current = p.animState;
@@ -246,6 +260,8 @@ interface OfflineSceneProps {
   participantsSnapshot: OfflineParticipant[];
   phase: OfflinePhase;
   difficulty: Difficulty;
+  mode: GameMode;
+  onRescue: (event: RescueEvent) => void;
   /** A whistle seeker bots have yet to react to */
   noiseRef: React.MutableRefObject<Point | null>;
   powersRef: React.MutableRefObject<PowerState>;
@@ -271,6 +287,8 @@ function OfflineScene({
   participantsSnapshot,
   phase,
   difficulty,
+  mode,
+  onRescue,
   noiseRef,
   powersRef,
   revealHiders,
@@ -367,7 +385,11 @@ function OfflineScene({
       phase === 'SEEKING'
         ? list
             .filter(
-              (p) => p.role === 'hider' && !p.isOut && !(p.isHuman && powers.active.invisible)
+              (p) =>
+                p.role === 'hider' &&
+                !p.isOut &&
+                p.safeFor === 0 &&
+                !(p.isHuman && powers.active.invisible)
             )
             .map((p) => {
               // Nobody can reach inside a house: a hidden human is found from its door instead
@@ -390,6 +412,11 @@ function OfflineScene({
       .filter((p) => !p.isHuman && !p.isOut && p.role === 'hider')
       .map((p) => p.targetSpotIndex);
 
+    if (phase === 'SEEKING' && mode === 'freeze') {
+      stepRescues(list, brainsRef.current, level, !activeHidingSpot, dt).forEach(onRescue);
+    }
+    const ice = list.filter(canBeFreed);
+
     list.forEach((bot, i) => {
       if (bot.isHuman || bot.isOut) return;
       const brain = brainsRef.current[i];
@@ -404,7 +431,7 @@ function OfflineScene({
           bot.animState = 'idle';
           return;
         }
-        const taggedId = stepSeeker(bot, brain, seekTargets, level, dt);
+        const taggedId = stepSeeker(bot, brain, seekTargets, ice, level, dt);
         if (taggedId) onBotTag(bot.id, taggedId);
         return;
       }
@@ -413,14 +440,17 @@ function OfflineScene({
         bot.animState = 'idle';
         return;
       }
-      const bolted = stepHider(bot, brain, seekers, takenSpots, level, dt);
+      const friend = ice.find((p) => p.id === brain.rescueId) ?? null;
+      const bolted = stepHider(bot, brain, seekers, takenSpots, friend, level, dt);
       if (bolted && humanIsSeeker) onHiderBolt();
     });
     noiseRef.current = null;
   });
 
-  // Spectate first alive participant if human is out
-  const spectateTarget = humanIsOut
+  const me = participantsSnapshot.find((p) => p.isHuman);
+  const frozenAt = me?.frozenAt;
+  // Out for good: watch the first player still in. Frozen with a chance of rescue: stay put.
+  const spectateTarget = humanIsOut && !(me && canBeFreed(me))
     ? participantsSnapshot.find((p) => !p.isOut && !p.isHuman) ?? null
     : null;
 
@@ -477,6 +507,7 @@ function OfflineScene({
             label={p.name}
             isSeeker={p.role === 'seeker'}
             // Name tags show through walls: they would give hiders away to a human seeker
+            staysWhenOut={mode === 'freeze'}
             showLabel={
               !p.isOut &&
               (!humanIsSeeker ||
@@ -488,7 +519,9 @@ function OfflineScene({
         )
       )}
 
-      {!humanIsOut && (
+      <IceBlocks participants={participantsSnapshot} />
+
+      {(!humanIsOut || frozenAt) && (
         <PlayerController
           playerStateRef={playerStateRef}
           cameraYawRef={cameraYawRef}
@@ -497,7 +530,9 @@ function OfflineScene({
           initialPosition={spawn}
           canMove={humanCanMove}
           speedScaleRef={speedScaleRef}
-          overridePosition={activeHidingSpot ? activeHidingSpot.hidePos : null}
+          overridePosition={
+            frozenAt ? [frozenAt.x, 0, frozenAt.z] : activeHidingSpot ? activeHidingSpot.hidePos : null
+          }
           skin={skin}
           touchInputRef={touchInputRef}
         >
@@ -524,7 +559,6 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [phase, setPhase] = useState<OfflinePhase>('SETUP');
   const [timeLeft, setTimeLeft] = useState(HIDING_DURATION_SECONDS);
   const [participants, setParticipants] = useState<OfflineParticipant[]>([]);
-  const [iceCount, setIceCount] = useState(0);
   const [winner, setWinner] = useState<'SEEKER' | 'HIDERS' | ''>('');
   const [winReason, setWinReason] = useState('');
   const [lastEvent, setLastEvent] = useState('');
@@ -547,7 +581,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [result, setResult] = useState<{ score: number; coins: number; isBest: boolean } | null>(
     null
   );
-  const { difficulty } = progress;
+  const { difficulty, mode } = progress;
+  const [rescue, setRescue] = useState<{ text: string; percent: number } | null>(null);
   const [isMobile] = useState(isMobileDevice);
   const [graphics] = useState(() => GRAPHICS[getSettings().graphics]);
   const [maxDpr, setMaxDpr] = useState(graphics.maxDpr);
@@ -574,7 +609,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const powersRef = useRef<PowerState>(emptyPowers());
   const timeLeftRef = useRef(HIDING_DURATION_SECONDS);
   // Score inputs for the current round
-  const scoreRef = useRef({ tags: 0, bonus: 0, survived: null as number | null, done: false });
+  const scoreRef = useRef({ tags: 0, bonus: 0, survived: 0, done: false });
   const touchInputRef = useRef<TouchInputState>({
     moveX: 0,
     moveY: 0,
@@ -653,6 +688,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         isOut: false,
         iceNumber: null,
         targetSpotIndex: usedSpots[idx % usedSpots.length],
+        frozenAt: null,
+        frozenFor: 0,
+        timesFrozen: 0,
+        thaw: 0,
+        safeFor: 0,
       };
     });
 
@@ -662,14 +702,13 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     powersRef.current = emptyPowers();
     setActivePowers([]);
     timeLeftRef.current = HIDING_DURATION_SECONDS;
-    scoreRef.current = { tags: 0, bonus: 0, survived: null, done: false };
+    scoreRef.current = { tags: 0, bonus: 0, survived: 0, done: false };
     touchInputRef.current.sprint = false;
     setRound((r) => r + 1);
     setPaused(false);
     setWhistleReady(true);
     setResult(null);
     setParticipants([...roster]);
-    setIceCount(0);
     setWinner('');
     setWinReason('');
     setLastEvent('');
@@ -688,9 +727,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const seekDuration = useCallback(
     () =>
       participantsRef.current[0]?.role === 'seeker'
-        ? DIFFICULTIES[difficulty].seekSeconds
+        ? DIFFICULTIES[difficulty].seekSeconds + (mode === 'freeze' ? FREEZE_EXTRA_SECONDS : 0)
         : SEEKING_DURATION_SECONDS,
-    [difficulty]
+    [difficulty, mode]
   );
 
   const finishRound = useCallback(
@@ -701,11 +740,12 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
       const me = participantsRef.current[0];
       const humanWon =
-        me.role === 'seeker' ? winningSide === 'SEEKER' : winningSide === 'HIDERS' && !me.isOut;
+        me.role === 'seeker' ? winningSide === 'SEEKER'
+          : winningSide === 'HIDERS' && (mode === 'freeze' || !me.isOut);
       const effort =
         me.role === 'seeker'
           ? tally.tags * 50 + (humanWon ? timeLeftRef.current : 0)
-          : (tally.survived ?? seekDuration()) + tally.bonus;
+          : tally.survived + tally.bonus;
       const score = Math.round(
         (effort + (humanWon ? 100 : 0)) * DIFFICULTIES[difficulty].scoreMultiplier
       );
@@ -722,7 +762,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       setWinReason(reason);
       setPhase('FINISHED');
     },
-    [difficulty, progress, seekDuration]
+    [difficulty, mode, progress]
   );
 
   const tagParticipant = useCallback(
@@ -731,31 +771,71 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       const seeker = list.find((p) => p.id === seekerId);
       const target = list.find((p) => p.id === targetId);
       if (!seeker || !target || target.isOut || target.role !== 'hider') return;
+      if (target.safeFor > 0) return;
 
-      const nextIce = iceCountRef.current + 1;
-      iceCountRef.current = nextIce;
+      const caughtBefore = target.iceNumber !== null;
       target.isOut = true;
-      target.iceNumber = nextIce;
-      if (seeker.isHuman) scoreRef.current.tags += 1;
-      if (target.isHuman) scoreRef.current.survived = seekDuration() - timeLeftRef.current;
+      if (!caughtBefore) {
+        iceCountRef.current += 1;
+        target.iceNumber = iceCountRef.current;
+        if (seeker.isHuman) scoreRef.current.tags += 1;
+      }
+      if (mode === 'freeze') {
+        const hidden = target.isHuman ? activeHidingSpot : null;
+        freeze(target, hidden ? { x: hidden.interactX, z: hidden.interactZ } : target);
+        if (target.isHuman) {
+          setActiveHidingSpot(null);
+          setDisguise('human');
+        }
+      }
       if (seeker.isHuman || target.isHuman) vibrate(target.isHuman ? [200, 80, 200] : 120);
 
-      setIceCount(nextIce);
       setParticipants([...list]);
 
-      if (nextIce === 1) {
+      if (target.iceNumber === 1) {
         setNextSeekerId(target.id);
       }
 
       playIceTag();
-      flashEvent(`ICE #${nextIce}! ${seeker.name} found ${target.name}!`);
+      flashEvent(
+        caughtBefore
+          ? `${seeker.name} caught ${target.name} again! Frozen for good.`
+          : `ICE #${target.iceNumber}! ${seeker.name} found ${target.name}!`
+      );
 
-      const remaining = list.filter((p) => p.role === 'hider' && !p.isOut).length;
-      if (remaining === 0) {
-        finishRound('SEEKER', `All ${nextIce} hiders were found!`);
+      const hiders = list.filter((p) => p.role === 'hider');
+      if (hiders.every((p) => p.isOut)) {
+        finishRound(
+          'SEEKER',
+          `All ${hiders.length} hiders were ${mode === 'freeze' ? 'frozen' : 'found'}!`
+        );
       }
     },
-    [flashEvent, finishRound, seekDuration]
+    [flashEvent, finishRound, mode, activeHidingSpot]
+  );
+
+  const handleRescue = useCallback(
+    ({ type, helper, friend }: RescueEvent) => {
+      const me = participantsRef.current[0];
+      if (type === 'started') {
+        if (me.role === 'seeker') flashEvent(`Someone is freeing ${friend.name}! Check the map.`);
+        return;
+      }
+      playRadarPing();
+      setParticipants([...participantsRef.current]);
+      if (helper.isHuman) {
+        vibrate(80);
+        scoreRef.current.bonus += RESCUE_POINTS;
+        setBonusPoints(scoreRef.current.bonus);
+        flashEvent(`+${RESCUE_POINTS}! You freed ${friend.name}!`);
+      } else if (friend.isHuman) {
+        vibrate([60, 60, 60]);
+        flashEvent(`${helper.name} freed you! RUN!`);
+      } else {
+        flashEvent(`${helper.name} freed ${friend.name}!`);
+      }
+    },
+    [flashEvent]
   );
 
   // Human Seeker tag action
@@ -768,7 +848,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     let closest: OfflineParticipant | null = null;
     let bestDist = TAG_DISTANCE + 0.01;
     for (const p of list) {
-      if (p.isHuman || p.isOut || p.role !== 'hider') continue;
+      if (p.isHuman || p.isOut || p.safeFor > 0 || p.role !== 'hider') continue;
       const d = Math.hypot(p.x - me.x, p.z - me.z);
       if (d <= TAG_DISTANCE && d < bestDist) {
         bestDist = d;
@@ -907,6 +987,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     if (phase !== 'HIDING' && phase !== 'SEEKING') return;
     const interval = window.setInterval(() => {
       if (phase === 'HIDING') playTick();
+      const me = participantsRef.current[0];
+      if (phase === 'SEEKING' && !me.isOut) scoreRef.current.survived += 1;
       let next = timeLeftRef.current - 1;
       if (next <= 0 && phase === 'HIDING') {
         next = seekDuration();
@@ -938,10 +1020,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     flashEvent('A hider is running! Chase!');
   }, [flashEvent]);
 
-  // Mirror running power-ups into the HUD, re-rendering only when a shown second changes
+  // Mirror running power-ups and rescues into the HUD, re-rendering only when a shown second changes
   useEffect(() => {
     if (phase !== 'SEEKING') {
       setActivePowers([]);
+      setRescue(null);
       return;
     }
     const id = window.setInterval(() => {
@@ -949,6 +1032,22 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         ([kind, left]) => ({ kind, seconds: Math.ceil(left) })
       );
       setActivePowers((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+
+      const list = participantsRef.current;
+      const me = list[0];
+      const friend =
+        me.role === 'hider' &&
+        (me.isOut
+          ? me
+          : list.find((p) => canBeFreed(p) && Math.hypot(p.x - me.x, p.z - me.z) <= RESCUE_DISTANCE));
+      setRescue(
+        friend && friend.thaw > 0
+          ? {
+              text: friend === me ? 'A friend is freeing you...' : `Freeing ${friend.name}... stay close`,
+              percent: Math.round(friend.thaw * 100),
+            }
+          : null
+      );
     }, 150);
     return () => window.clearInterval(id);
   }, [phase]);
@@ -1061,6 +1160,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           revealHiders={activePowers.some((p) => p.kind === 'reveal')}
           onPowerTaken={handlePowerTaken}
           onHiderBolt={handleHiderBolt}
+          mode={mode}
+          onRescue={handleRescue}
           participantsRef={participantsRef}
           participantsSnapshot={participants}
           phase={phase}
@@ -1130,11 +1231,30 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
             <Users size={36} color="#22d3ee" />
             <h2 className="winner-title">Offline Mode</h2>
             <p className="winner-reason">
-              10 Players (You + 9 Bots). First player found is{' '}
-              <strong>Ice #1</strong> and becomes the next game&apos;s Seeker!
+              {mode === 'freeze'
+                ? 'Caught hiders turn to ice. Friends can free them! '
+                : 'Caught hiders are out. '}
+              First one found is <strong>Ice #1</strong>, the next game&apos;s Seeker!
             </p>
             <div className="phase-hint">
               <Coins size={14} /> {progress.coins} coins • Best score {progress.bestScore}
+            </div>
+            <div
+              role="group"
+              aria-label="Game mode"
+              style={{ display: 'flex', gap: 8, width: '100%', justifyContent: 'center' }}
+            >
+              {(['freeze', 'classic'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  className={`toggle-btn ${mode === m ? 'active' : ''}`}
+                  onClick={() => updateProgress({ ...progress, mode: m })}
+                >
+                  {m === 'freeze' ? 'Freeze Tag' : 'Classic'}
+                </button>
+              ))}
             </div>
             <div
               role="group"
@@ -1236,7 +1356,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
             <span className={`role-pill ${humanIsOut ? 'out' : human?.role || 'none'}`}>
               {humanIsOut ? (
                 <>
-                  <Eye size={13} /> ICE #{human?.iceNumber} (OUT)
+                  <Eye size={13} />{' '}
+                  {human && canBeFreed(human) ? 'FROZEN' : `ICE #${human?.iceNumber} (OUT)`}
                 </>
               ) : humanIsSeeker ? (
                 <>
@@ -1252,7 +1373,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               {phase}: {phase === 'HIDING' ? `Count ${countProgress}/${COUNT_MAX}` : `${timeLeft}s`}
             </span>
             <span className="hiders-pill">
-              {remainingHiders} Left • {iceCount}/{totalHiders} Iced
+              {remainingHiders} Left • {totalHiders - remainingHiders}/{totalHiders} Iced
             </span>
           </div>
           {activePowers.length > 0 && !humanIsOut && (
@@ -1268,11 +1389,20 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               ))}
             </div>
           )}
+          {rescue ? (
+            <div className="rescue-bar">
+              {rescue.text}
+              <progress value={rescue.percent} max={100} />
+            </div>
+          ) : (
+            human &&
+            canBeFreed(human) && <div className="phase-hint">Wait, a friend can free you!</div>
+          )}
           {lastEvent && <div className="tag-toast">{lastEvent}</div>}
         </div>
       )}
 
-      {(phase === 'HIDING' || phase === 'SEEKING') && !humanIsOut && (
+      {(phase === 'HIDING' || phase === 'SEEKING') && (!humanIsOut || mode === 'freeze') && (
         <MiniMap
           participantsRef={participantsRef}
           powersRef={powersRef}

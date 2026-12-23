@@ -712,3 +712,22 @@
   font-size: 0.76rem;
   font-weight: 700;
 }
+
+.rescue-bar {
+  display: grid;
+  gap: 5px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid #67e8f9;
+  background: rgba(11, 15, 31, 0.88);
+  color: #cffafe;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.rescue-bar progress {
+  width: 170px;
+  height: 8px;
+  accent-color: #22d3ee;
+}

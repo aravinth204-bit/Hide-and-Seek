@@ -16,6 +16,14 @@ export interface OfflineParticipant {
   isOut: boolean;
   iceNumber: number | null; // 1..9
   targetSpotIndex: number;
+  /** Freeze mode: where this player stands as ice, and how the rescue is going */
+  frozenAt: { x: number; z: number } | null;
+  frozenFor: number;
+  timesFrozen: number;
+  /** 0..1, free at 1 */
+  thaw: number;
+  /** Seconds left in which a freed player cannot be caught */
+  safeFor: number;
 }
 
 export const BOT_NAMES = [
@@ -53,6 +61,10 @@ export const DIFFICULTIES: Record<
     fleeRange: number;
     fleeSpeed: number;
     flees: number;
+    /** Freeze mode: bots out rescuing at once, how long they wait, and how often seekers check on ice */
+    rescuers: number;
+    rescueDelay: number;
+    guardChance: number;
     /** When you are the seeker */
     seekSeconds: number;
     radarLastSeconds: number;
@@ -69,6 +81,9 @@ export const DIFFICULTIES: Record<
     fleeRange: 6,
     fleeSpeed: 4.2,
     flees: 1,
+    rescuers: 1,
+    rescueDelay: 14,
+    guardChance: 0.15,
     seekSeconds: 240,
     radarLastSeconds: 240,
     showHiderNames: true,
@@ -83,6 +98,9 @@ export const DIFFICULTIES: Record<
     fleeRange: 7.5,
     fleeSpeed: 5.2,
     flees: 2,
+    rescuers: 1,
+    rescueDelay: 9,
+    guardChance: 0.3,
     seekSeconds: 180,
     radarLastSeconds: 90,
     showHiderNames: false,
@@ -97,6 +115,9 @@ export const DIFFICULTIES: Record<
     fleeRange: 9,
     fleeSpeed: 6.2,
     flees: 3,
+    rescuers: 1,
+    rescueDelay: 6,
+    guardChance: 0.45,
     seekSeconds: 150,
     radarLastSeconds: 45,
     showHiderNames: false,
