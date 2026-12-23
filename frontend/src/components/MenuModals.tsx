@@ -369,6 +369,18 @@ export function MenuModals({
           <li className="rule-item">
             <Sparkles size={18} className="rule-icon" />
             <div>
+              <div className="rule-title">Rain and Lightning</div>
+              <div className="rule-desc">
+                Turn Rain on before the match. Everyone sees less far, but lightning strikes every
+                20 seconds or so. For a moment the mini-map shows everyone who is outdoors, and
+                a seeker close by can spot you up a tree, on a roof or in the well. Houses and prop disguises
+                stay safe. The screen warns you 4 seconds before.
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
               <div className="rule-title">Caught?</div>
               <div className="rule-desc">
                 Use the arrows at the bottom to watch any player still in the game. Everyone shows

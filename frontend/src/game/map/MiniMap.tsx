@@ -14,6 +14,8 @@ interface MiniMapProps {
   showHidingSpots: boolean;
   showSeekers: boolean;
   showHiders: boolean;
+  /** Lit up by lightning: everyone outdoors shows, on both sides */
+  isLit: boolean;
   /** The arrow marks this player instead of the human */
   watchId: string | null;
 }
@@ -31,6 +33,7 @@ export const MiniMap = memo(function MiniMap({
   showHidingSpots,
   showSeekers,
   showHiders,
+  isLit,
   watchId,
 }: MiniMapProps) {
   const meRef = useRef<SVGPathElement>(null);
@@ -54,14 +57,16 @@ export const MiniMap = memo(function MiniMap({
       const seekers = participantsRef.current.filter((p) => p.role === 'seeker' && !p.isHuman);
       Array.from(seekersRef.current?.children ?? []).forEach((dot, i) => {
         const s = seekers[i];
-        dot.setAttribute('visibility', s ? 'visible' : 'hidden');
-        if (!s) return;
+        const shown = s && (showSeekers || s.room === null);
+        dot.setAttribute('visibility', shown ? 'visible' : 'hidden');
+        if (!shown) return;
         const { x, z } = townPosition(s);
         dot.setAttribute('transform', `translate(${x.toFixed(1)} ${z.toFixed(1)})`);
       });
       Array.from(hidersRef.current?.children ?? []).forEach((dot, i) => {
         const p = participantsRef.current[i];
-        const shown = p && p.role === 'hider' && !p.isHuman && !p.isOut;
+        const shown =
+          p && p.role === 'hider' && !p.isHuman && !p.isOut && (showHiders || p.room === null);
         dot.setAttribute('visibility', shown ? 'visible' : 'hidden');
         if (!shown) return;
         const { x, z } = townPosition(p);
@@ -101,7 +106,7 @@ export const MiniMap = memo(function MiniMap({
     update();
     const id = window.setInterval(update, 100);
     return () => window.clearInterval(id);
-  }, [participantsRef, powersRef, barksRef, showSeekers, showHiders, watchId]);
+  }, [participantsRef, powersRef, barksRef, showSeekers, showHiders, isLit, watchId]);
 
   return (
     <svg
@@ -137,7 +142,7 @@ export const MiniMap = memo(function MiniMap({
           <rect key={i} x={-2.6} y={-2.6} width={5.2} height={5.2} visibility="hidden" />
         ))}
       </g>
-      {showHiders && (
+      {(showHiders || isLit) && (
         <g ref={hidersRef} fill="#22c55e" stroke="#fff" strokeWidth={0.8}>
           {Array.from({ length: BOT_NAMES.length + 1 }, (_, i) => (
             <circle key={i} r={2.6} visibility="hidden" />
@@ -154,7 +159,7 @@ export const MiniMap = memo(function MiniMap({
           <circle key={i} visibility="hidden" />
         ))}
       </g>
-      {showSeekers && (
+      {(showSeekers || isLit) && (
         <g ref={seekersRef} fill="#ef4444" stroke="#fff" strokeWidth={0.8}>
           {BOT_NAMES.map((name) => (
             <circle key={name} r={3} visibility="hidden" />

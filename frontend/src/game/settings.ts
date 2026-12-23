@@ -15,11 +15,11 @@ export interface GameSettings {
 
 export const GRAPHICS: Record<
   GraphicsQuality,
-  { maxDpr: number; shadows: boolean; antialias: boolean; townspeople: number }
+  { maxDpr: number; shadows: boolean; antialias: boolean; townspeople: number; raindrops: number }
 > = {
-  low: { maxDpr: 1, shadows: false, antialias: false, townspeople: 3 },
-  medium: { maxDpr: 1.5, shadows: false, antialias: false, townspeople: 4 },
-  high: { maxDpr: 1.5, shadows: true, antialias: true, townspeople: 6 },
+  low: { maxDpr: 1, shadows: false, antialias: false, townspeople: 3, raindrops: 900 },
+  medium: { maxDpr: 1.5, shadows: false, antialias: false, townspeople: 4, raindrops: 1800 },
+  high: { maxDpr: 1.5, shadows: true, antialias: true, townspeople: 6, raindrops: 3000 },
 };
 
 /** Multiplies the default camera distance */

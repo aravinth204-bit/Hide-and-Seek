@@ -1,5 +1,6 @@
 import { Suspense, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
+import { Color, type AmbientLight } from 'three';
 import { Html, Loader, PerformanceMonitor, Sky, useGLTF } from '@react-three/drei';
 import {
   ArrowLeft,
@@ -8,6 +9,7 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  CloudRain,
   Coins,
   Moon,
   Pause,
@@ -34,6 +36,7 @@ import {
   isSoundMuted,
   setSoundMuted,
 } from '../audio/soundEffects';
+import { playThunder, startRainSound } from '../audio/stormSounds';
 import { startMusic, stopMusic } from '../audio/music';
 import { loadVoices, playLine, prepareVoices, type Voice } from '../audio/voices';
 import { GRAPHICS, getSettings } from '../settings';
@@ -42,6 +45,7 @@ import type { Bark } from '../map/barking';
 import { Townspeople } from '../map/Townspeople';
 import { isBlendingIn, type Townsperson } from '../map/townsfolk';
 import { MiniMap } from '../map/MiniMap';
+import { Rain } from '../map/Rain';
 import { RoomScene } from '../map/RoomScene';
 import {
   ROOMS,
@@ -94,6 +98,16 @@ import {
   type PowerKind,
   type PowerState,
 } from './powerUps';
+import {
+  LIT_SIGHT,
+  WARNING_SECONDS,
+  createStorm,
+  flashOf,
+  isLit,
+  rainLevel,
+  stepStorm,
+  type Storm,
+} from './storm';
 import { loadProgress, saveProgress, type Progress } from './progress';
 import { PlayerController, type Teleport } from '../PlayerController';
 import { ThirdPersonCamera } from '../ThirdPersonCamera';
@@ -322,7 +336,16 @@ const LIGHTING_PRESETS: Record<
   },
 };
 
+/** What the clouds change */
+const RAIN_LIGHTING: Record<TimeOfDay, Partial<(typeof LIGHTING_PRESETS)[TimeOfDay]>> = {
+  day: { bg: '#8596a5', fog: '#8596a5', ambient: 0.5, hemiSky: '#b6c6d3', sunIntensity: 0.5 },
+  sunset: { bg: '#75656f', fog: '#75656f', ambient: 0.42, hemiSky: '#c9a99c', sunIntensity: 0.45 },
+  night: { sunIntensity: 0.3 },
+};
+
 const INDOOR_DARK = '#1c1412';
+const FLASH_COLOR = new Color('#e8f1ff');
+const prefersCalm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 type Winner = 'SEEKER' | 'HIDERS' | '';
 
@@ -350,6 +373,8 @@ interface OfflineSceneProps {
   /** A hider bot spotted the human seeker and ran */
   onHiderBolt: () => void;
   timeOfDay: TimeOfDay;
+  rain: boolean;
+  stormRef: React.MutableRefObject<Storm>;
   humanIsSeeker: boolean;
   humanCanMove: boolean;
   humanIsOut: boolean;
@@ -381,6 +406,8 @@ function OfflineScene({
   onPowerTaken,
   onHiderBolt,
   timeOfDay,
+  rain,
+  stormRef,
   humanIsSeeker,
   humanCanMove,
   humanIsOut,
@@ -394,8 +421,13 @@ function OfflineScene({
   onBotTag,
   onNearSpotChange,
 }: OfflineSceneProps) {
-  const lighting = LIGHTING_PRESETS[timeOfDay];
+  const lighting = { ...LIGHTING_PRESETS[timeOfDay], ...(rain && RAIN_LIGHTING[timeOfDay]) };
   const isIndoors = room !== null;
+  // A lamp is on in every house
+  const ambient = isIndoors ? 0.9 : lighting.ambient;
+  const ambientRef = useRef<AmbientLight>(null);
+  const [fogNear, fogFar] =
+    timeOfDay === 'night' ? [isIndoors ? 45 : rain ? 14 : 18, rain ? 48 : 58] : rain ? [22, 75] : [45, 115];
   // The scene is re-keyed every round, so the snapshot at mount holds the spawn points
   const [spawn] = useState<[number, number, number]>(() => {
     const me = participantsSnapshot.find((p) => p.isHuman);
@@ -422,9 +454,23 @@ function OfflineScene({
   const spectatePointRef = useRef({ x: 0, y: 0, z: 0 });
   const lastNearSpotIdRef = useRef<string | null>(null);
 
-  useFrame((_state, delta) => {
+  useFrame(({ scene }, delta) => {
     const dt = Math.min(delta, 0.05);
     const list = participantsRef.current;
+
+    const storm = stormRef.current;
+    if (rain) {
+      if (stepStorm(storm, phase === 'SEEKING', dt)) {
+        playThunder(0.4 + Math.random() * 0.6, isIndoors);
+      }
+      const flash = flashOf(storm, prefersCalm.matches);
+      if (ambientRef.current) ambientRef.current.intensity = ambient + flash * (isIndoors ? 0.4 : 2);
+      if (!isIndoors) {
+        for (const color of [scene.background, scene.fog?.color]) {
+          if (color instanceof Color) color.set(lighting.bg).lerp(FLASH_COLOR, flash * 0.75);
+        }
+      }
+    }
     if (phase === 'HIDING') hidingForRef.current += dt;
 
     // Sync human position into participants array for bot AI
@@ -498,7 +544,8 @@ function OfflineScene({
     }
     speedScaleRef.current = powers.active.speed ? SPEED_BOOST : 1;
 
-    const level = DIFFICULTIES[difficulty];
+    const isFlash = rain && isLit(storm);
+    const level = rain && !isFlash ? rainLevel(DIFFICULTIES[difficulty]) : DIFFICULTIES[difficulty];
     const seekTargets: SeekTarget[] =
       phase === 'SEEKING'
         ? list
@@ -514,14 +561,18 @@ function OfflineScene({
               // Up a tree or on a roof: found from the ground below
               const isClimbing = climbRef.current !== null && !isAtTop(climbRef.current);
               if (p.isHuman && activeHidingSpot && room === null && !isClimbing) {
+                const { interactX: x, interactZ: z } = activeHidingSpot;
+                const isLitUp =
+                  isFlash &&
+                  list.some((s) => s.role === 'seeker' && Math.hypot(s.x - x, s.z - z) < LIT_SIGHT);
                 return {
                   id: p.id,
                   room,
                   furniture,
-                  x: activeHidingSpot.interactX,
+                  x,
                   y: 0,
-                  z: activeHidingSpot.interactZ,
-                  concealed: true,
+                  z,
+                  concealed: !isLitUp,
                 };
               }
               const concealed =
@@ -642,13 +693,12 @@ function OfflineScene({
   return (
     <>
       <color attach="background" args={[isIndoors ? INDOOR_DARK : lighting.bg]} />
-      <fog attach="fog" args={[isIndoors ? INDOOR_DARK : lighting.fog, timeOfDay === 'night' && !isIndoors ? 18 : 45, timeOfDay === 'night' ? 58 : 115]} />
-      {timeOfDay !== 'night' && !isIndoors && (
+      <fog attach="fog" args={[isIndoors ? INDOOR_DARK : lighting.fog, fogNear, fogFar]} />
+      {timeOfDay !== 'night' && !isIndoors && !rain && (
         <Sky sunPosition={lighting.sunPos} turbidity={timeOfDay === 'sunset' ? 8 : 4} rayleigh={timeOfDay === 'sunset' ? 2.2 : 0.8} />
       )}
 
-      {/* A lamp is on in every house */}
-      <ambientLight intensity={isIndoors ? 0.9 : lighting.ambient} />
+      <ambientLight ref={ambientRef} intensity={ambient} />
       {room !== null && <RoomScene room={room} />}
       <hemisphereLight args={[lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity]} />
       <directionalLight
@@ -794,7 +844,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [result, setResult] = useState<{ score: number; coins: number; isBest: boolean } | null>(
     null
   );
-  const { difficulty, mode } = progress;
+  const { difficulty, mode, rain } = progress;
+  const [lightning, setLightning] = useState<number | 'now' | null>(null);
   const [blendingIn, setBlendingIn] = useState(false);
   const [rescue, setRescue] = useState<{ text: string; percent: number } | null>(null);
   const [isMobile] = useState(isMobileDevice);
@@ -806,6 +857,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     startMusic();
     return stopMusic;
   }, [paused]);
+
+  const isPlaying = phase === 'HIDING' || phase === 'SEEKING';
+  const isRainHeard = rain && isPlaying && !paused && !muted;
 
   const cycleTimeOfDay = () => {
     setTimeOfDay((cur) => (cur === 'day' ? 'sunset' : cur === 'sunset' ? 'night' : 'day'));
@@ -822,6 +876,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const noiseRef = useRef<Point | null>(null);
   const powersRef = useRef<PowerState>(emptyPowers());
   const townRef = useRef<Townsperson[]>([]);
+  const stormRef = useRef(createStorm());
   const teleportRef = useRef<Teleport | null>(null);
   const barksRef = useRef<Record<number, Bark>>({});
   const timeLeftRef = useRef(HIDING_DURATION_SECONDS);
@@ -924,6 +979,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     iceCountRef.current = 0;
     noiseRef.current = null;
     powersRef.current = emptyPowers();
+    stormRef.current = createStorm();
     setActivePowers([]);
     timeLeftRef.current = HIDING_DURATION_SECONDS;
     scoreRef.current = { tags: 0, bonus: 0, survived: 0, done: false };
@@ -1350,6 +1406,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   useEffect(() => {
     if (phase !== 'SEEKING') {
       setActivePowers([]);
+      setLightning(null);
       setRescue(null);
       setBlendingIn(false);
       return;
@@ -1359,6 +1416,13 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         ([kind, left]) => ({ kind, seconds: Math.ceil(left) })
       );
       setActivePowers((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+
+      const storm = stormRef.current;
+      if (rain) {
+        setLightning(
+          isLit(storm) ? 'now' : storm.next <= WARNING_SECONDS ? Math.ceil(storm.next) : null
+        );
+      }
 
       const list = participantsRef.current;
       const me = list[0];
@@ -1384,7 +1448,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       );
     }, 150);
     return () => window.clearInterval(id);
-  }, [phase, activeHidingSpot, disguise]);
+  }, [phase, activeHidingSpot, disguise, rain]);
 
   // Proximity heartbeat & screen-edge pulse for human Hider
   useEffect(() => {
@@ -1471,6 +1535,10 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const watchedPlayer: OfflineParticipant | undefined = watchable[watchIndex];
   const watched = watchedPlayer && !watchedPlayer.isHuman ? watchedPlayer : null;
   const viewRoom = watched ? watched.room : room;
+  const isViewIndoors = viewRoom !== null;
+  useEffect(() => {
+    if (isRainHeard) return startRainSound(isViewIndoors);
+  }, [isRainHeard, isViewIndoors]);
   const watchNext = (step: number) =>
     setWatchId(watchable[(watchIndex + step + watchable.length) % watchable.length].id);
 
@@ -1528,6 +1596,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         {/* Not drawn while the player is inside a house */}
         <group visible={viewRoom === null}>
           <SmallTownMap />
+          {rain && <Rain />}
           <Suspense fallback={null}>
             <Animals peopleRef={participantsRef} barksRef={barksRef} />
           </Suspense>
@@ -1549,6 +1618,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           phase={phase}
           winner={winner}
           timeOfDay={timeOfDay}
+          rain={rain}
+          stormRef={stormRef}
           humanIsSeeker={Boolean(humanIsSeeker)}
           humanCanMove={humanCanMove}
           humanIsOut={humanIsOut}
@@ -1673,6 +1744,14 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               >
                 2 Seekers
               </button>
+              <button
+                type="button"
+                aria-pressed={rain}
+                className={`toggle-btn ${rain ? 'active' : ''}`}
+                onClick={() => updateProgress({ ...progress, rain: !rain })}
+              >
+                <CloudRain size={14} /> Rain
+              </button>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
@@ -1775,6 +1854,13 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               ))}
             </div>
           )}
+          {lightning !== null && !humanIsOut && (
+            <div className="power-pill" style={{ borderColor: '#fde047', color: '#fde047' }}>
+              {lightning === 'now'
+                ? 'Lightning! Everyone outside shows on the map'
+                : `Lightning in ${lightning}: ${humanIsSeeker ? 'watch the map' : 'trees will not hide you'}`}
+            </div>
+          )}
           {blendingIn && (
             <div className="power-pill" style={{ borderColor: '#4ade80', color: '#4ade80' }}>
               Blending in
@@ -1805,6 +1891,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               : humanIsOut || DIFFICULTIES[difficulty].showSeekersOnMap
           }
           showHiders={humanIsOut}
+          isLit={lightning === 'now'}
           watchId={watched?.id ?? null}
         />
       )}

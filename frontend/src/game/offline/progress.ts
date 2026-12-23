@@ -7,6 +7,7 @@ export interface Progress {
   bestScore: number;
   difficulty: Difficulty;
   mode: GameMode;
+  rain: boolean;
   /** Skin being worn */
   skin: string;
   ownedSkins: string[];
@@ -31,6 +32,7 @@ export function loadProgress(): Progress {
     difficulty:
       saved.difficulty && saved.difficulty in DIFFICULTIES ? saved.difficulty : 'medium',
     mode: saved.mode && saved.mode in GAME_MODES ? saved.mode : 'freeze',
+    rain: saved.rain === true,
     skin: saved.skin && ownedSkins.includes(saved.skin) ? saved.skin : CLASSIC_SKIN.id,
     ownedSkins,
   };
