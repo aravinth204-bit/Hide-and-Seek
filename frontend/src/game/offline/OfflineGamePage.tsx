@@ -1,6 +1,6 @@
 import { Suspense, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { Html, Loader, PerformanceMonitor, Sky } from '@react-three/drei';
+import { Html, Loader, PerformanceMonitor, Sky, useGLTF } from '@react-three/drei';
 import {
   ArrowLeft,
   Crosshair,
@@ -84,7 +84,8 @@ import {
 import { loadProgress, saveProgress, type Progress } from './progress';
 import { PlayerController, type Teleport } from '../PlayerController';
 import { ThirdPersonCamera } from '../ThirdPersonCamera';
-import { CharacterModel, IDLES } from '../CharacterModel';
+import { CharacterModel } from '../CharacterModel';
+import { BOT_LOOKS } from '../characters';
 import { climbPose, climbUp, isAtTop, stepClimb, type Climb, type Pose } from '../climb';
 import { getSkin, type Skin } from '../skins';
 import { MobileControls } from '../../components/MobileControls';
@@ -107,6 +108,8 @@ import {
   type OfflineRole,
 } from './offlineTypes';
 import '../../styles/game.css';
+
+BOT_LOOKS.forEach(({ url }) => useGLTF.preload(url));
 
 interface OfflineBotMeshProps {
   participantRef: React.MutableRefObject<OfflineParticipant[]>;
@@ -155,7 +158,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
   return (
     <group ref={groupRef}>
       <group ref={bodyRef}>
-        <CharacterModel animStateRef={animStateRef} idle={IDLES[index % IDLES.length]} />
+        <CharacterModel animStateRef={animStateRef} look={BOT_LOOKS[(index - 1) % BOT_LOOKS.length]} />
       </group>
       {showLabel && <Html
         position={[0, 2.25, 0]}
@@ -373,6 +376,7 @@ function OfflineScene({
     participantsSnapshot.map((_, i) => createBrain(i * 7))
   );
   const speedScaleRef = useRef(1);
+  const hidingForRef = useRef(0);
   const climbRef = useRef<Climb | null>(null);
   const poseRef = useRef<Pose | null>(null);
   const spectatePointRef = useRef({ x: 0, y: 0, z: 0 });
@@ -381,6 +385,7 @@ function OfflineScene({
   useFrame((_state, delta) => {
     const dt = Math.min(delta, 0.05);
     const list = participantsRef.current;
+    if (phase === 'HIDING') hidingForRef.current += dt;
 
     // Sync human position into participants array for bot AI
     const human = list.find((p) => p.isHuman);
@@ -520,7 +525,9 @@ function OfflineScene({
         return;
       }
 
-      if (phase !== 'HIDING' && phase !== 'SEEKING') {
+      // Everyone stands around for a moment, then they set off one after another
+      const isWaiting = phase === 'HIDING' && hidingForRef.current < 1.5 + i * 0.3;
+      if (isWaiting || (phase !== 'HIDING' && phase !== 'SEEKING')) {
         bot.animState = 'idle';
         return;
       }

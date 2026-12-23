@@ -12,32 +12,18 @@ import {
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { CharacterAnimState } from './types';
+import { MAIN_CHARACTER_URL, MAIN_LOOK, type Look } from './characters';
 import { CLASSIC_SKIN, skinMaterial, type Skin } from './skins';
 
-const CHARACTER_URL = '/models/character.glb';
 /** Only the skeleton and clips named after the other states and idles; no mesh */
 const ANIMATIONS_URL = '/models/animations.glb';
-/** Clips to stand around with: one for each of the ten players */
-export const IDLES = [
-  'idle',
-  'happy',
-  'looking',
-  'ninja',
-  'bored',
-  'pointing',
-  'watching',
-  'taunt',
-  'breathing',
-  'sad',
-];
 const FADE_SECONDS = 0.18;
-const TARGET_HEIGHT = 1.65;
 
 interface CharacterModelProps {
   animStateRef: React.MutableRefObject<CharacterAnimState>;
   skin?: Skin;
-  /** One of IDLES */
-  idle?: string;
+  /** Which model to use, and how it stands */
+  look?: Look;
   onLoaded?: () => void;
 }
 
@@ -104,10 +90,12 @@ function FallbackCharacter({
 function MixamoCharacter({
   animStateRef,
   skin = CLASSIC_SKIN,
-  idle = IDLES[0],
+  look = MAIN_LOOK,
   onLoaded,
 }: CharacterModelProps) {
-  const { scene, animations } = useGLTF(CHARACTER_URL);
+  const { scene } = useGLTF(look.url);
+  // Models other than the main character come without clips of their own
+  const { animations: basicAnimations } = useGLTF(MAIN_CHARACTER_URL);
   const { animations: extraAnimations } = useGLTF(ANIMATIONS_URL);
 
   useEffect(() => {
@@ -126,7 +114,9 @@ function MixamoCharacter({
       if (mesh.isMesh) {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        mesh.material = skinMaterial(mesh.material as MeshStandardMaterial, skin);
+        if (look.url === MAIN_CHARACTER_URL) {
+          mesh.material = skinMaterial(mesh.material as MeshStandardMaterial, skin);
+        }
       }
     });
 
@@ -135,7 +125,7 @@ function MixamoCharacter({
     const size = new Vector3();
     box.getSize(size);
     const safeHeight = size.y > 0.001 ? size.y : 1;
-    const computedScale = TARGET_HEIGHT / safeHeight;
+    const computedScale = look.height / safeHeight;
     const computedOffsetY = -box.min.y * computedScale;
 
     return {
@@ -143,7 +133,7 @@ function MixamoCharacter({
       scale: computedScale,
       offsetY: computedOffsetY,
     };
-  }, [scene, skin]);
+  }, [scene, skin, look]);
 
   useEffect(() => {
     const mixer = new AnimationMixer(clonedScene);
@@ -167,8 +157,8 @@ function MixamoCharacter({
     const desired = animStateRef.current;
     if (desired !== currentAnimRef.current) {
       currentAnimRef.current = desired;
-      const name = desired === 'idle' ? idle : desired;
-      const clip = [...animations, ...extraAnimations].find((a) => a.name === name);
+      const name = desired === 'idle' ? look.idle : desired;
+      const clip = [...basicAnimations, ...extraAnimations].find((a) => a.name === name);
       if (clip) {
         const previous = actionRef.current;
         const next = mixer.clipAction(clip).reset();
@@ -192,8 +182,8 @@ function MixamoCharacter({
 
 export function CharacterModel({
   animStateRef,
-  skin = CLASSIC_SKIN,
-  idle,
+  look,
+  skin = look?.skin ?? CLASSIC_SKIN,
   onLoaded,
 }: CharacterModelProps) {
   const fallback = (
@@ -206,7 +196,7 @@ export function CharacterModel({
         <MixamoCharacter
           animStateRef={animStateRef}
           skin={skin}
-          idle={idle}
+          look={look}
           onLoaded={onLoaded}
         />
       </Suspense>
@@ -214,5 +204,5 @@ export function CharacterModel({
   );
 }
 
-useGLTF.preload(CHARACTER_URL);
+useGLTF.preload(MAIN_CHARACTER_URL);
 useGLTF.preload(ANIMATIONS_URL);
