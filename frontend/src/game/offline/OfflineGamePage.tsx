@@ -3,6 +3,8 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, Loader, PerformanceMonitor, Sky, useGLTF } from '@react-three/drei';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   Eye,
   EyeOff,
@@ -33,6 +35,7 @@ import {
   setSoundMuted,
 } from '../audio/soundEffects';
 import { startMusic, stopMusic } from '../audio/music';
+import { loadVoices, playLine } from '../audio/voices';
 import { GRAPHICS, getSettings } from '../settings';
 import { Animals } from '../map/Animals';
 import type { Bark } from '../map/barking';
@@ -70,6 +73,7 @@ import {
   type RescueEvent,
 } from './freezeTag';
 import { enterRoom, leaveRoom } from './houseVisit';
+import { huddlePlace, stepHuddle } from './huddle';
 import { IceBlocks } from './IceBlocks';
 import { PowerUpPickups } from './PowerUpPickups';
 import {
@@ -110,6 +114,7 @@ import {
 import '../../styles/game.css';
 
 BOT_LOOKS.forEach(({ url }) => useGLTF.preload(url));
+loadVoices();
 
 interface OfflineBotMeshProps {
   participantRef: React.MutableRefObject<OfflineParticipant[]>;
@@ -119,6 +124,8 @@ interface OfflineBotMeshProps {
   showLabel: boolean;
   /** Freeze mode: stays in the world as ice instead of disappearing */
   staysWhenOut: boolean;
+  /** House the camera is in, or null for the street */
+  viewerRoom: number | null;
 }
 
 const OfflineBotMesh = memo(function OfflineBotMesh({
@@ -128,10 +135,12 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
   isSeeker,
   showLabel,
   staysWhenOut,
+  viewerRoom,
 }: OfflineBotMeshProps) {
   const groupRef = useRef<import('three').Group>(null);
   const bodyRef = useRef<import('three').Group>(null);
   const labelRef = useRef<HTMLDivElement>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
   const animStateRef = useRef<CharacterAnimState>('idle');
 
   useFrame(() => {
@@ -139,12 +148,15 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
     const g = groupRef.current;
     if (!p || !g) return;
 
-    const viewerRoom = participantRef.current[0].room;
     const isHere = p.room === viewerRoom;
     g.visible = !p.isOut || staysWhenOut;
     if (bodyRef.current) bodyRef.current.visible = isHere && p.furniture === null;
     // From the street, the name of someone indoors floats over the house
     if (labelRef.current) labelRef.current.hidden = !isHere && viewerRoom !== null;
+    if (bubbleRef.current && bubbleRef.current.textContent !== (p.saying ?? '')) {
+      bubbleRef.current.textContent = p.saying;
+      bubbleRef.current.hidden = !p.saying;
+    }
     if (p.room !== null && !isHere) {
       const { house } = ROOMS[p.room];
       g.position.set(house.x, 5, house.z);
@@ -166,6 +178,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
         distanceFactor={12}
         style={{ pointerEvents: 'none' }}
       >
+        <div ref={bubbleRef} className="speech-bubble" hidden />
         <div
           ref={labelRef}
           style={{
@@ -318,10 +331,12 @@ interface OfflineSceneProps {
   humanIsSeeker: boolean;
   humanCanMove: boolean;
   humanIsOut: boolean;
+  /** Player the camera follows instead of the human, once the human is out */
+  watched: OfflineParticipant | null;
   disguise: DisguiseKind;
   skin: Skin;
   activeHidingSpot: InteractiveHidingSpot | null;
-  /** House the human is in, or null outdoors */
+  /** House the camera is in (with the human, or whoever is watched), or null outdoors */
   room: number | null;
   teleportRef: React.MutableRefObject<Teleport | null>;
   touchInputRef: React.MutableRefObject<TouchInputState>;
@@ -347,6 +362,7 @@ function OfflineScene({
   humanIsSeeker,
   humanCanMove,
   humanIsOut,
+  watched,
   disguise,
   skin,
   activeHidingSpot,
@@ -377,6 +393,7 @@ function OfflineScene({
   );
   const speedScaleRef = useRef(1);
   const hidingForRef = useRef(0);
+  const [firstLine] = useState(() => Math.floor(Math.random() * 100));
   const climbRef = useRef<Climb | null>(null);
   const poseRef = useRef<Pose | null>(null);
   const spectatePointRef = useRef({ x: 0, y: 0, z: 0 });
@@ -525,9 +542,22 @@ function OfflineScene({
         return;
       }
 
-      // Everyone stands around for a moment, then they set off one after another
-      const isWaiting = phase === 'HIDING' && hidingForRef.current < 1.5 + i * 0.3;
-      if (isWaiting || (phase !== 'HIDING' && phase !== 'SEEKING')) {
+      if (phase === 'HIDING') {
+        const others = list.filter((p) => p.role === 'hider' && !p.isHuman);
+        const place = others.indexOf(bot);
+        const before = bot.saying;
+        const isInCircle = stepHuddle(bot, place, others.length, firstLine, hidingForRef.current);
+        // The seeker is counting out of earshot
+        if (bot.saying && bot.saying !== before && human && !humanIsSeeker) {
+          const distance = Math.hypot(bot.x - human.x, bot.z - human.z);
+          // BOT_NAMES takes turns: a man, a woman. Everyone gets a pitch of their own.
+          const voice = i % 2 === 1 ? 'male' : 'female';
+          const pitch = 0.94 + (Math.floor((i - 1) / 2) % 5) * 0.035;
+          void playLine(bot.saying, voice, Math.max(0, 1 - distance / 25), pitch);
+        }
+        if (isInCircle) return;
+      }
+      if (phase !== 'HIDING' && phase !== 'SEEKING') {
         bot.animState = 'idle';
         return;
       }
@@ -536,17 +566,19 @@ function OfflineScene({
       if (bolted && humanIsSeeker) onHiderBolt();
     });
     noiseRef.current = null;
-    if (spectateTarget) {
-      Object.assign(spectatePointRef.current, { y: spectateTarget.y }, townPosition(spectateTarget));
+    if (watched) {
+      const isInView = watched.room !== null && watched.room === room;
+      const at = !isInView
+        ? townPosition(watched)
+        : watched.furniture !== null
+        ? ROOMS[watched.room!].origin // inside furniture: watch the whole room
+        : watched;
+      Object.assign(spectatePointRef.current, { x: at.x, y: watched.y, z: at.z });
     }
   });
 
   const me = participantsSnapshot.find((p) => p.isHuman);
   const frozenAt = me?.frozenAt;
-  // Out for good: watch the first player still in. Frozen with a chance of rescue: stay put.
-  const spectateTarget = humanIsOut && !(me && canBeFreed(me))
-    ? participantsSnapshot.find((p) => !p.isOut && !p.isHuman) ?? null
-    : null;
 
   const hiddenRoomView =
     room !== null && activeHidingSpot?.kind === 'furniture' ? { ...ROOMS[room].origin, y: 0 } : null;
@@ -607,6 +639,7 @@ function OfflineScene({
             isSeeker={p.role === 'seeker'}
             // Name tags show through walls: they would give hiders away to a human seeker
             staysWhenOut={mode === 'freeze'}
+            viewerRoom={room}
             showLabel={
               !p.isOut &&
               (!humanIsSeeker ||
@@ -657,7 +690,7 @@ function OfflineScene({
         playerStateRef={playerStateRef}
         cameraYawRef={cameraYawRef}
         // Live object, moved every frame by the bot loop. Inside furniture: watch the whole room.
-        spectatePosition={hiddenRoomView ?? (spectateTarget && spectatePointRef.current)}
+        spectatePosition={hiddenRoomView ?? (watched && spectatePointRef.current)}
         touchInputRef={touchInputRef}
       />
     </>
@@ -679,6 +712,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [nearSpot, setNearSpot] = useState<InteractiveHidingSpot | null>(null);
   const [activeHidingSpot, setActiveHidingSpot] = useState<InteractiveHidingSpot | null>(null);
   const [room, setRoom] = useState<number | null>(null);
+  /** Who the player chose to watch after being caught, and which house they are in */
+  const [watchId, setWatchId] = useState<string | null>(null);
+  const [, setWatchedRoom] = useState<number | null>(null);
   /** Restarts the fade each time a door is used */
   const [doorUses, setDoorUses] = useState(0);
   const [muted, setMuted] = useState(isSoundMuted);
@@ -792,18 +828,19 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     const roster: OfflineParticipant[] = allIds.map((id, idx) => {
       const isHuman = idx === 0;
       const role: OfflineRole = seekerIndices.includes(idx) ? 'seeker' : 'hider';
-      const angle = (idx / allIds.length) * Math.PI * 2;
       // Seekers start at Home Base, a second one just beside the first
-      const radius = role === 'hider' ? 5.5 : idx === seekerIndices[0] ? 0 : 1.5;
+      const hiderIds = allIds.filter((_, i) => !seekerIndices.includes(i));
+      const place =
+        role === 'hider'
+          ? huddlePlace(hiderIds.indexOf(id), hiderIds.length)
+          : { x: idx === seekerIndices[0] ? 0 : 1.5, z: 0, rotation: 0 };
       return {
         id,
         name: isHuman ? 'You' : BOT_NAMES[idx - 1],
         isHuman,
         role,
-        x: Math.cos(angle) * radius,
+        ...place,
         y: 0,
-        z: Math.sin(angle) * radius,
-        rotation: 0,
         animState: 'idle',
         isOut: false,
         iceNumber: null,
@@ -815,6 +852,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         safeFor: 0,
         room: null,
         furniture: null,
+        saying: null,
       };
     });
 
@@ -838,7 +876,10 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     setNearSpot(null);
     setActiveHidingSpot(null);
     setRoom(null);
-    teleportRef.current = null;
+    // Turns the player towards the others, with the camera behind
+    const { x, z, rotation } = roster[0];
+    teleportRef.current = { x, z, yaw: rotation };
+    setWatchId(null);
     setDisguise('human');
     setStamina(100);
     setHeartPulse(0);
@@ -1318,6 +1359,37 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       ? !humanIsSeeker
       : false;
 
+  // Caught: watch anyone still playing, seekers first. With a rescue still possible, also yourself.
+  const watchable =
+    humanIsOut && phase !== 'HIDING'
+      ? participants
+          .filter((p) => (p.isHuman ? canBeFreed(p) : !p.isOut))
+          .sort(
+            (a, b) =>
+              Number(b.isHuman) - Number(a.isHuman) ||
+              Number(b.role === 'seeker') - Number(a.role === 'seeker')
+          )
+      : [];
+  const watchIndex = Math.max(0, watchable.findIndex((p) => p.id === watchId));
+  const watchedPlayer: OfflineParticipant | undefined = watchable[watchIndex];
+  const watched = watchedPlayer && !watchedPlayer.isHuman ? watchedPlayer : null;
+  const viewRoom = watched ? watched.room : room;
+  const watchNext = (step: number) =>
+    setWatchId(watchable[(watchIndex + step + watchable.length) % watchable.length].id);
+
+  // Players move in the ref, outside React: re-render when the watched one uses a door
+  useEffect(() => {
+    if (!watched) return;
+    const id = window.setInterval(() => setWatchedRoom(watched.room), 150);
+    return () => window.clearInterval(id);
+  }, [watched]);
+
+  useEffect(() => {
+    if (humanIsOut) {
+      Object.assign(touchInputRef.current, { moveX: 0, moveY: 0, jump: false, sprint: false });
+    }
+  }, [humanIsOut]);
+
   const canHumanTag = phase === 'SEEKING' && humanIsSeeker && !humanIsOut;
   const totalHiders = participants.filter((p) => p.role === 'hider').length;
   const remainingHiders = participants.filter(
@@ -1348,7 +1420,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           <PerformanceMonitor onDecline={() => setMaxDpr(1)} />
         )}
         {/* Not drawn while the player is inside a house */}
-        <group visible={room === null}>
+        <group visible={viewRoom === null}>
           <SmallTownMap />
           <Suspense fallback={null}>
             <Animals peopleRef={participantsRef} barksRef={barksRef} />
@@ -1374,10 +1446,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           humanIsSeeker={Boolean(humanIsSeeker)}
           humanCanMove={humanCanMove}
           humanIsOut={humanIsOut}
+          watched={watched}
           disguise={disguise}
           skin={getSkin(progress.skin)}
           activeHidingSpot={activeHidingSpot}
-          room={room}
+          room={viewRoom}
           teleportRef={teleportRef}
           touchInputRef={touchInputRef}
           onBotTag={tagParticipant}
@@ -1615,13 +1688,15 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         </div>
       )}
 
-      {(phase === 'HIDING' || phase === 'SEEKING') && (!humanIsOut || mode === 'freeze') && (
+      {(phase === 'HIDING' || phase === 'SEEKING') && (
         <MiniMap
           participantsRef={participantsRef}
           powersRef={powersRef}
           barksRef={barksRef}
           showHidingSpots={!humanIsSeeker}
-          showSeekers={!humanIsSeeker && DIFFICULTIES[difficulty].showSeekersOnMap}
+          showSeekers={!humanIsSeeker && (humanIsOut || DIFFICULTIES[difficulty].showSeekersOnMap)}
+          showHiders={humanIsOut}
+          watchId={watched?.id ?? null}
         />
       )}
 
@@ -1638,6 +1713,25 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
             transition: 'box-shadow 0.25s ease',
           }}
         />
+      )}
+
+      {phase === 'SEEKING' && watchedPlayer && watchable.length > 1 && (
+        <div className="offline-bottom-hud watch-bar">
+          <button type="button" aria-label="Previous player" {...press(() => watchNext(-1))}>
+            <ChevronLeft size={22} />
+          </button>
+          <div aria-live="polite">
+            <strong>{watchedPlayer.isHuman ? 'You (frozen)' : watchedPlayer.name}</strong>
+            <span>
+              {watchedPlayer.role === 'seeker' ? 'Seeker' : 'Hider'}
+              {watched && watched.room !== null && `, in the ${ROOMS[watched.room].name}`} •{' '}
+              {watchIndex + 1}/{watchable.length}
+            </span>
+          </div>
+          <button type="button" aria-label="Next player" {...press(() => watchNext(1))}>
+            <ChevronRight size={22} />
+          </button>
+        </div>
       )}
 
       {/* Stamina Bar + Quick Action Buttons */}
@@ -1745,6 +1839,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
       {!paused && (
         <MobileControls
+          key={String(humanIsOut)} // forgets a finger still on the joystick when caught
+          lookOnly={humanIsOut}
           touchInputRef={touchInputRef}
           canTag={canHumanTag}
           onTag={handleHumanTag}

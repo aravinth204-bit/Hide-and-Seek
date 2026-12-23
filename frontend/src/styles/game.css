@@ -749,3 +749,60 @@
   height: 8px;
   accent-color: #22d3ee;
 }
+
+/* What a player says, above the name tag */
+.speech-bubble {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 12px 12px 12px 3px;
+  background: #fff;
+  color: #111827;
+  font: 700 12px/1.25 Inter, system-ui, sans-serif;
+  text-align: center;
+  /* Two lines, or it runs off the side of a phone */
+  width: max-content;
+  max-width: 104px;
+}
+
+/* Caught: switch between the players still in the game */
+.watch-bar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 13;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 9999px;
+  border: 1px solid rgba(34, 211, 238, 0.6);
+  background: rgba(11, 15, 31, 0.9);
+  color: #f8fafc;
+}
+
+.watch-bar button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(34, 211, 238, 0.18);
+  color: #67e8f9;
+  touch-action: manipulation;
+}
+
+.watch-bar div {
+  display: grid;
+  width: 132px;
+  text-align: center;
+  font-size: 0.92rem;
+}
+
+.watch-bar span {
+  color: #94a3b8;
+  font-size: 0.7rem;
+}

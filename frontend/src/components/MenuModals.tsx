@@ -358,6 +358,16 @@ export function MenuModals({
           <li className="rule-item">
             <Sparkles size={18} className="rule-icon" />
             <div>
+              <div className="rule-title">Caught?</div>
+              <div className="rule-desc">
+                Use the arrows at the bottom to watch any player still in the game. Everyone shows
+                on the mini-map: green dots are Hiders, red dots are Seekers.
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
               <div className="rule-title">Guard Dogs</div>
               <div className="rule-desc">
                 The two dogs bark when a Seeker walks past. Listen where it comes from, or look for

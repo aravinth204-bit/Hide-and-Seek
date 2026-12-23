@@ -28,6 +28,8 @@ export interface OfflineParticipant {
   /** House this player is in (x and z are then inside its room), and the furniture hidden in */
   room: number | null;
   furniture: number | null;
+  /** Shown in a speech bubble */
+  saying: string | null;
 }
 
 export const BOT_NAMES = [

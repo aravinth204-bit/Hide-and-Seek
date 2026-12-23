@@ -23,7 +23,7 @@ export function getAudioOutput(): { ctx: AudioContext; output: GainNode } | null
   return { ctx: audioCtx, output: master };
 }
 
-const getSfx = () => (getSettings().sfx ? getAudioOutput() : null);
+export const getSfx = () => (getSettings().sfx ? getAudioOutput() : null);
 
 export function setSoundMuted(nextMuted: boolean) {
   muted = nextMuted;

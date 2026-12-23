@@ -6,6 +6,8 @@ import { press } from './press';
 interface MobileControlsProps {
   touchInputRef: React.MutableRefObject<TouchInputState>;
   canTag: boolean;
+  /** Only turning the camera, no joystick or buttons (watching others play) */
+  lookOnly?: boolean;
   onTag: () => void;
 }
 
@@ -14,6 +16,7 @@ const MAX_KNOB_OFFSET = 38;
 export function MobileControls({
   touchInputRef,
   canTag,
+  lookOnly = false,
   onTag,
 }: MobileControlsProps) {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
@@ -123,16 +126,21 @@ export function MobileControls({
     }
   };
 
+  const lookZone = (
+    <div
+      className="touch-look-zone"
+      onTouchStart={handleLookStart}
+      onTouchMove={handleLookMove}
+      onTouchEnd={handleLookEnd}
+      onTouchCancel={handleLookEnd}
+    />
+  );
+  if (lookOnly) return <div className="mobile-controls">{lookZone}</div>;
+
   return (
     <div className="mobile-controls" aria-label="Touch controls">
       {/* Right-side invisible touch camera drag pad */}
-      <div
-        className="touch-look-zone"
-        onTouchStart={handleLookStart}
-        onTouchMove={handleLookMove}
-        onTouchEnd={handleLookEnd}
-        onTouchCancel={handleLookEnd}
-      />
+      {lookZone}
 
       {/* Bottom-left Virtual Joystick */}
       <div

@@ -88,7 +88,7 @@ export function Credits() {
       </button>
       <Modal
         isOpen={isOpen}
-        title="3D Model Credits"
+        title="Credits"
         icon={<Heart size={20} color="#22d3ee" />}
         onClose={() => setIsOpen(false)}
       >
@@ -107,6 +107,21 @@ export function Credits() {
           ))}
         </ul>
         <p>Resized, recompressed and simplified for phones.</p>
+        <p>
+          Voices: AI speech made with{' '}
+          <a href="https://huggingface.co/rhasspy/piper-voices" target="_blank" rel="noreferrer">
+            Piper
+          </a>
+          , trained on{' '}
+          <a href="https://openslr.org/65/" target="_blank" rel="noreferrer">
+            Google&apos;s Tamil speech data
+          </a>{' '}
+          (
+          <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
+            CC BY-SA 4.0
+          </a>
+          ).
+        </p>
       </Modal>
     </>
   );

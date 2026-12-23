@@ -7,6 +7,8 @@ const NETWORK_TIMEOUT_MS = 4000;
 const FILES = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
+  '/voices/male.mp3',
+  '/voices/female.mp3',
   '/models/character.glb',
   '/models/animations.glb',
   '/models/people/boy.glb',
@@ -104,7 +106,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(openPage(event));
   } else if (url.origin === location.origin && url.pathname.startsWith('/assets/')) {
     event.respondWith(cachedThenRefresh(event, false));
-  } else if (url.origin === location.origin && /^\/(models|icons)\//.test(url.pathname)) {
+  } else if (url.origin === location.origin && /^\/(models|icons|voices)\//.test(url.pathname)) {
     event.respondWith(cachedThenRefresh(event, true));
   } else if (/^fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
     event.respondWith(cachedThenRefresh(event, false));

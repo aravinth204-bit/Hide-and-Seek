@@ -13,6 +13,9 @@ interface MiniMapProps {
   barksRef: React.MutableRefObject<Record<number, Bark>>;
   showHidingSpots: boolean;
   showSeekers: boolean;
+  showHiders: boolean;
+  /** The arrow marks this player instead of the human */
+  watchId: string | null;
 }
 
 const SIZE = MAP_HALF_SIZE * 2;
@@ -27,16 +30,19 @@ export const MiniMap = memo(function MiniMap({
   barksRef,
   showHidingSpots,
   showSeekers,
+  showHiders,
+  watchId,
 }: MiniMapProps) {
   const meRef = useRef<SVGPathElement>(null);
   const seekersRef = useRef<SVGGElement>(null);
+  const hidersRef = useRef<SVGGElement>(null);
   const iceRef = useRef<SVGGElement>(null);
   const pickupsRef = useRef<SVGGElement>(null);
   const barkRingsRef = useRef<SVGGElement>(null);
 
   useEffect(() => {
     const update = () => {
-      const me = participantsRef.current.find((p) => p.isHuman);
+      const me = participantsRef.current.find((p) => (watchId ? p.id === watchId : p.isHuman));
       if (me) {
         const { x, z } = townPosition(me);
         const heading = 180 - (me.rotation * 180) / Math.PI;
@@ -51,6 +57,14 @@ export const MiniMap = memo(function MiniMap({
         dot.setAttribute('visibility', s ? 'visible' : 'hidden');
         if (!s) return;
         const { x, z } = townPosition(s);
+        dot.setAttribute('transform', `translate(${x.toFixed(1)} ${z.toFixed(1)})`);
+      });
+      Array.from(hidersRef.current?.children ?? []).forEach((dot, i) => {
+        const p = participantsRef.current[i];
+        const shown = p && p.role === 'hider' && !p.isHuman && !p.isOut;
+        dot.setAttribute('visibility', shown ? 'visible' : 'hidden');
+        if (!shown) return;
+        const { x, z } = townPosition(p);
         dot.setAttribute('transform', `translate(${x.toFixed(1)} ${z.toFixed(1)})`);
       });
       Array.from(iceRef.current?.children ?? []).forEach((dot, i) => {
@@ -87,7 +101,7 @@ export const MiniMap = memo(function MiniMap({
     update();
     const id = window.setInterval(update, 100);
     return () => window.clearInterval(id);
-  }, [participantsRef, powersRef, barksRef, showSeekers]);
+  }, [participantsRef, powersRef, barksRef, showSeekers, showHiders, watchId]);
 
   return (
     <svg
@@ -123,6 +137,13 @@ export const MiniMap = memo(function MiniMap({
           <rect key={i} x={-2.6} y={-2.6} width={5.2} height={5.2} visibility="hidden" />
         ))}
       </g>
+      {showHiders && (
+        <g ref={hidersRef} fill="#22c55e" stroke="#fff" strokeWidth={0.8}>
+          {Array.from({ length: BOT_NAMES.length + 1 }, (_, i) => (
+            <circle key={i} r={2.6} visibility="hidden" />
+          ))}
+        </g>
+      )}
       <g ref={iceRef} stroke="#fff" strokeWidth={0.8}>
         {Array.from({ length: BOT_NAMES.length + 1 }, (_, i) => (
           <circle key={i} r={2.8} visibility="hidden" />
