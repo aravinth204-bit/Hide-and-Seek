@@ -47,14 +47,21 @@ import {
 import type { Point } from '../map/navigation';
 import { vibrate } from '../haptics';
 import { createBrain, stepBot, stepSeeker, type BotBrain, type SeekTarget } from './botAI';
+import { PowerUpPickups } from './PowerUpPickups';
+import {
+  POWERS,
+  SPEED_BOOST,
+  emptyPowers,
+  spawnPickups,
+  stepPowers,
+  type PowerKind,
+  type PowerState,
+} from './powerUps';
 import { loadProgress, saveProgress, type Progress } from './progress';
 import { PlayerController } from '../PlayerController';
 import { ThirdPersonCamera } from '../ThirdPersonCamera';
 import { CharacterModel } from '../CharacterModel';
-import {
-  DEFAULT_CUSTOMIZATION,
-  type CharacterCustomization,
-} from '../characterCustomization';
+import { getSkin, type Skin } from '../skins';
 import { MobileControls } from '../../components/MobileControls';
 import { press } from '../../components/press';
 import { isMobileDevice } from '../device';
@@ -241,12 +248,16 @@ interface OfflineSceneProps {
   difficulty: Difficulty;
   /** A whistle seeker bots have yet to react to */
   noiseRef: React.MutableRefObject<Point | null>;
+  powersRef: React.MutableRefObject<PowerState>;
+  /** Hiders' names are showing (reveal power) */
+  revealHiders: boolean;
+  onPowerTaken: (kind: PowerKind) => void;
   timeOfDay: TimeOfDay;
   humanIsSeeker: boolean;
   humanCanMove: boolean;
   humanIsOut: boolean;
   disguise: DisguiseKind;
-  customization: CharacterCustomization;
+  skin: Skin;
   activeHidingSpot: InteractiveHidingSpot | null;
   touchInputRef: React.MutableRefObject<TouchInputState>;
   onBotTag: (seekerId: string, targetId: string) => void;
@@ -259,12 +270,15 @@ function OfflineScene({
   phase,
   difficulty,
   noiseRef,
+  powersRef,
+  revealHiders,
+  onPowerTaken,
   timeOfDay,
   humanIsSeeker,
   humanCanMove,
   humanIsOut,
   disguise,
-  customization,
+  skin,
   activeHidingSpot,
   touchInputRef,
   onBotTag,
@@ -288,6 +302,7 @@ function OfflineScene({
   const brainsRef = useRef<BotBrain[]>(
     participantsSnapshot.map((_, i) => createBrain(i * 7))
   );
+  const speedScaleRef = useRef(1);
   const lastNearSpotIdRef = useRef<string | null>(null);
 
   useFrame((_state, delta) => {
@@ -314,11 +329,12 @@ function OfflineScene({
       // Detect nearest climbable tree or kenaru (well)
       if (!humanIsOut && human.role === 'hider') {
         let near: InteractiveHidingSpot | null = null;
+        let nearDist = Infinity;
         for (const spot of INTERACTIVE_HIDING_SPOTS) {
           const d = Math.hypot(human.x - spot.interactX, human.z - spot.interactZ);
-          if (d <= spot.interactRadius) {
+          if (d <= spot.interactRadius && d < nearDist) {
             near = spot;
-            break;
+            nearDist = d;
           }
         }
         const nearId = near?.id ?? null;
@@ -332,11 +348,24 @@ function OfflineScene({
       }
     }
 
+    const powers = powersRef.current;
+    if (phase === 'SEEKING' && human) {
+      if (powers.pickups.length === 0) {
+        spawnPickups(powers, human.role, DIFFICULTIES[difficulty].showHiderNames);
+      }
+      const canPickUp = !humanIsOut && !activeHidingSpot;
+      const taken = stepPowers(powers, canPickUp ? human : null, dt);
+      if (taken) onPowerTaken(taken);
+    }
+    speedScaleRef.current = powers.active.speed ? SPEED_BOOST : 1;
+
     const level = DIFFICULTIES[difficulty];
     const seekTargets: SeekTarget[] =
       phase === 'SEEKING'
         ? list
-            .filter((p) => p.role === 'hider' && !p.isOut)
+            .filter(
+              (p) => p.role === 'hider' && !p.isOut && !(p.isHuman && powers.active.invisible)
+            )
             .map((p) => {
               // Nobody can reach inside a house: a hidden human is found from its door instead
               if (p.isHuman && activeHidingSpot) {
@@ -363,6 +392,10 @@ function OfflineScene({
           return;
         }
         if (noiseRef.current) brain.heard = { ...noiseRef.current };
+        if (powers.active.freeze) {
+          bot.animState = 'idle';
+          return;
+        }
         const taggedId = stepSeeker(bot, brain, seekTargets, level, dt);
         if (taggedId) onBotTag(bot.id, taggedId);
         return;
@@ -427,6 +460,8 @@ function OfflineScene({
         />
       )}
 
+      {phase === 'SEEKING' && <PowerUpPickups powersRef={powersRef} />}
+
       {/* Home Base marker ring */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]}>
         <ringGeometry args={[2.2, 2.7, 32]} />
@@ -446,6 +481,7 @@ function OfflineScene({
               !p.isOut &&
               (!humanIsSeeker ||
                 p.role === 'seeker' ||
+                revealHiders ||
                 DIFFICULTIES[difficulty].showHiderNames)
             }
           />
@@ -460,8 +496,9 @@ function OfflineScene({
           arenaLimit={PLAYER_ARENA_LIMIT}
           initialPosition={spawn}
           canMove={humanCanMove}
+          speedScaleRef={speedScaleRef}
           overridePosition={activeHidingSpot ? activeHidingSpot.hidePos : null}
-          customization={customization}
+          skin={skin}
           touchInputRef={touchInputRef}
         >
           {disguise !== 'human' ? <DisguiseMesh kind={disguise} /> : undefined}
@@ -504,13 +541,13 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [radarHint, setRadarHint] = useState('');
   const [round, setRound] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [activePowers, setActivePowers] = useState<{ kind: PowerKind; seconds: number }[]>([]);
   const [whistleReady, setWhistleReady] = useState(true);
   const [progress, setProgress] = useState(loadProgress);
   const [result, setResult] = useState<{ score: number; coins: number; isBest: boolean } | null>(
     null
   );
   const { difficulty } = progress;
-  const [customization] = useState<CharacterCustomization>(DEFAULT_CUSTOMIZATION);
   const [isMobile] = useState(isMobileDevice);
   const [graphics] = useState(() => GRAPHICS[getSettings().graphics]);
   const [maxDpr, setMaxDpr] = useState(graphics.maxDpr);
@@ -534,6 +571,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const participantsRef = useRef<OfflineParticipant[]>([]);
   const iceCountRef = useRef(0);
   const noiseRef = useRef<Point | null>(null);
+  const powersRef = useRef<PowerState>(emptyPowers());
   const timeLeftRef = useRef(HIDING_DURATION_SECONDS);
   // Score inputs for the current round
   const scoreRef = useRef({ tags: 0, bonus: 0, survived: null as number | null, done: false });
@@ -621,6 +659,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     participantsRef.current = roster;
     iceCountRef.current = 0;
     noiseRef.current = null;
+    powersRef.current = emptyPowers();
+    setActivePowers([]);
     timeLeftRef.current = HIDING_DURATION_SECONDS;
     scoreRef.current = { tags: 0, bonus: 0, survived: null, done: false };
     touchInputRef.current.sprint = false;
@@ -883,6 +923,30 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     return () => window.clearInterval(interval);
   }, [phase, paused, finishRound, seekDuration]);
 
+  const handlePowerTaken = useCallback(
+    (kind: PowerKind) => {
+      playIceTag();
+      vibrate(60);
+      flashEvent(`${POWERS[kind].label}! ${POWERS[kind].seconds}s`);
+    },
+    [flashEvent]
+  );
+
+  // Mirror running power-ups into the HUD, re-rendering only when a shown second changes
+  useEffect(() => {
+    if (phase !== 'SEEKING') {
+      setActivePowers([]);
+      return;
+    }
+    const id = window.setInterval(() => {
+      const next = (Object.entries(powersRef.current.active) as [PowerKind, number][]).map(
+        ([kind, left]) => ({ kind, seconds: Math.ceil(left) })
+      );
+      setActivePowers((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+    }, 150);
+    return () => window.clearInterval(id);
+  }, [phase]);
+
   // Proximity heartbeat & screen-edge pulse for human Hider
   useEffect(() => {
     if (phase !== 'SEEKING' || paused) {
@@ -987,6 +1051,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           key={round}
           difficulty={difficulty}
           noiseRef={noiseRef}
+          powersRef={powersRef}
+          revealHiders={activePowers.some((p) => p.kind === 'reveal')}
+          onPowerTaken={handlePowerTaken}
           participantsRef={participantsRef}
           participantsSnapshot={participants}
           phase={phase}
@@ -995,7 +1062,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           humanCanMove={humanCanMove}
           humanIsOut={humanIsOut}
           disguise={disguise}
-          customization={customization}
+          skin={getSkin(progress.skin)}
           activeHidingSpot={activeHidingSpot}
           touchInputRef={touchInputRef}
           onBotTag={tagParticipant}
@@ -1181,6 +1248,19 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               {remainingHiders} Left • {iceCount}/{totalHiders} Iced
             </span>
           </div>
+          {activePowers.length > 0 && !humanIsOut && (
+            <div className="match-phase-row">
+              {activePowers.map(({ kind, seconds }) => (
+                <span
+                  key={kind}
+                  className="power-pill"
+                  style={{ borderColor: POWERS[kind].color, color: POWERS[kind].color }}
+                >
+                  {POWERS[kind].label} {seconds}s
+                </span>
+              ))}
+            </div>
+          )}
           {lastEvent && <div className="tag-toast">{lastEvent}</div>}
         </div>
       )}
@@ -1188,6 +1268,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       {(phase === 'HIDING' || phase === 'SEEKING') && !humanIsOut && (
         <MiniMap
           participantsRef={participantsRef}
+          powersRef={powersRef}
           showHidingSpots={!humanIsSeeker}
           showSeekers={!humanIsSeeker && DIFFICULTIES[difficulty].showSeekersOnMap}
         />

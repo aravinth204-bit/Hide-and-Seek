@@ -29,11 +29,13 @@ export function ThirdPersonCamera({
   const { camera, gl, size } = useThree();
   const view = size.height > size.width ? PORTRAIT_VIEW : LANDSCAPE_VIEW;
   const [distanceScale] = useState(() => CAMERA_SCALE[getSettings().camera]);
+  // Scaled together, so the player stays at the same screen height, clear of the bottom buttons
+  const lookHeight = view.lookHeight * distanceScale;
   const pitchRef = useRef(0.38);
   const isDraggingRef = useRef(false);
   const lastMouseRef = useRef({ x: 0, y: 0 });
   const currentPosRef = useRef(new Vector3(0, 3.2, 6));
-  const currentLookRef = useRef(new Vector3(0, view.lookHeight, 0));
+  const currentLookRef = useRef(new Vector3(0, lookHeight, 0));
 
   useEffect(() => {
     if (!(camera instanceof PerspectiveCamera)) return;
@@ -124,7 +126,7 @@ export function ThirdPersonCamera({
     const verticalOffset = distance * Math.sin(pitch);
 
     const desiredX = position.x + Math.sin(yaw) * horizontalDist;
-    const desiredY = Math.max(MIN_CAMERA_Y, position.y + view.lookHeight + verticalOffset);
+    const desiredY = Math.max(MIN_CAMERA_Y, position.y + lookHeight + verticalOffset);
     const desiredZ = position.z + Math.cos(yaw) * horizontalDist;
 
     const smooth = 1 - Math.exp(-dt * 10);
@@ -139,7 +141,7 @@ export function ThirdPersonCamera({
     // Aim catches up faster than the body, so a sprinting player stays on narrow screens
     const aim = 1 - Math.exp(-dt * 25);
     currentLookRef.current.x += (position.x - currentLookRef.current.x) * aim;
-    currentLookRef.current.y += (position.y + view.lookHeight - currentLookRef.current.y) * aim;
+    currentLookRef.current.y += (position.y + lookHeight - currentLookRef.current.y) * aim;
     currentLookRef.current.z += (position.z - currentLookRef.current.z) * aim;
 
     // Pull the camera in front of any wall between it and the player

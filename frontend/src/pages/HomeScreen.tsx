@@ -5,9 +5,11 @@ import {
   Coins,
   Play,
   Settings,
+  Shirt,
   Users,
 } from 'lucide-react';
-import { loadProgress } from '../game/offline/progress';
+import { SkinShop } from '../components/SkinShop';
+import { loadProgress, saveProgress } from '../game/offline/progress';
 import { StatusIndicator } from '../components/StatusIndicator';
 import { MenuModals, type ActiveModal } from '../components/MenuModals';
 
@@ -28,7 +30,8 @@ export function HomeScreen({
   onJoinRoom,
 }: HomeScreenProps) {
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
-  const [progress] = useState(loadProgress);
+  const [progress, setProgress] = useState(loadProgress);
+  const [shopOpen, setShopOpen] = useState(false);
 
   return (
     <div className="home-shell" style={{ justifyContent: 'center', minHeight: '100dvh' }}>
@@ -94,6 +97,16 @@ export function HomeScreen({
             PLAY
           </button>
 
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ width: '100%' }}
+            onClick={() => setShopOpen(true)}
+          >
+            <Shirt size={17} aria-hidden="true" />
+            Skins
+          </button>
+
           <div className="actions-row" style={{ width: '100%' }}>
             <button
               type="button"
@@ -114,6 +127,16 @@ export function HomeScreen({
           </div>
         </div>
       </main>
+
+      <SkinShop
+        isOpen={shopOpen}
+        progress={progress}
+        onChange={(next) => {
+          setProgress(next);
+          saveProgress(next);
+        }}
+        onClose={() => setShopOpen(false)}
+      />
 
       <MenuModals
         activeModal={activeModal}

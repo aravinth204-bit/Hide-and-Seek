@@ -1,3 +1,5 @@
+import { TREES } from './smallTownData';
+
 export interface InteractiveHidingSpot {
   id: string;
   kind: 'tree' | 'well' | 'house' | 'maadi';
@@ -7,12 +9,24 @@ export interface InteractiveHidingSpot {
   interactZ: number;
   /** World X, Y, Z where the player sits while hidden */
   hidePos: [number, number, number];
-  /** World X, Z where the player lands when exiting */
-  exitPos: [number, number];
   interactRadius: number;
 }
 
 export const WELL_POSITION: [number, number] = [30, -32];
+
+const TREE_LABELS: Record<string, string> = {
+  'tree-r1': 'Garden Tree',
+  'tree-r2': 'Backyard Tree',
+  'tree-r3': 'Roadside Tree',
+  'tree-r4': 'Alley Tree',
+  'tree-r5': 'Street Tree',
+  'tree-p1': 'Big Park Tree',
+  'tree-p2': 'Oak Park Tree',
+  'tree-p3': 'North Park Tree',
+  'tree-p4': 'Corner Park Tree',
+  'tree-p5': 'East Park Tree',
+  'tree-p6': 'West Park Tree',
+};
 
 export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
   {
@@ -22,59 +36,20 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: WELL_POSITION[0],
     interactZ: WELL_POSITION[1],
     hidePos: [WELL_POSITION[0], -0.85, WELL_POSITION[1]],
-    exitPos: [WELL_POSITION[0] - 2.3, WELL_POSITION[1]],
     interactRadius: 3.1,
   },
-  {
-    id: 'tree-climb-p1',
-    kind: 'tree',
-    label: 'Big Park Tree',
-    interactX: 14,
-    interactZ: -14,
-    hidePos: [14, 2.9, -14],
-    exitPos: [14, -11.8],
-    interactRadius: 2.8,
-  },
-  {
-    id: 'tree-climb-p2',
-    kind: 'tree',
-    label: 'Oak Park Tree',
-    interactX: 36,
-    interactZ: -24,
-    hidePos: [36, 3.1, -24],
-    exitPos: [33.8, -24],
-    interactRadius: 2.9,
-  },
-  {
-    id: 'tree-climb-p3',
-    kind: 'tree',
-    label: 'North Park Tree',
-    interactX: 22,
-    interactZ: -41,
-    hidePos: [22, 3.0, -41],
-    exitPos: [22, -38.8],
-    interactRadius: 2.8,
-  },
-  {
-    id: 'tree-climb-r1',
-    kind: 'tree',
-    label: 'Garden Tree',
-    interactX: -43,
-    interactZ: -42,
-    hidePos: [-43, 2.7, -42],
-    exitPos: [-40.8, -42],
-    interactRadius: 2.8,
-  },
-  {
-    id: 'tree-climb-r4',
-    kind: 'tree',
-    label: 'Alley Tree',
-    interactX: -43,
-    interactZ: -24,
-    hidePos: [-43, 2.8, -24],
-    exitPos: [-40.8, -24],
-    interactRadius: 2.8,
-  },
+  // Every tree on the map can be climbed
+  ...TREES.map(
+    (t): InteractiveHidingSpot => ({
+      id: `climb-${t.id}`,
+      kind: 'tree',
+      label: TREE_LABELS[t.id] ?? 'Tree',
+      interactX: t.position[0],
+      interactZ: t.position[1],
+      hidePos: [t.position[0], 1.6 + (t.scale ?? 1), t.position[1]],
+      interactRadius: 2.8,
+    })
+  ),
   // Residential Houses: Inside (Door) & Maadi (Rooftop)
   {
     id: 'house-1-inside',
@@ -83,7 +58,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -34,
     interactZ: -29.2,
     hidePos: [-34, 0, -34],
-    exitPos: [-34, -28.8],
     interactRadius: 3.2,
   },
   {
@@ -93,7 +67,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -28.2,
     interactZ: -34,
     hidePos: [-34, 5.7, -34],
-    exitPos: [-28, -34],
     interactRadius: 3.2,
   },
   {
@@ -103,7 +76,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -18,
     interactZ: -29.2,
     hidePos: [-18, 0, -34],
-    exitPos: [-18, -28.8],
     interactRadius: 3.2,
   },
   {
@@ -113,7 +85,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -12.8,
     interactZ: -34,
     hidePos: [-18, 5.4, -34],
-    exitPos: [-12.5, -34],
     interactRadius: 3.2,
   },
   {
@@ -123,7 +94,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -34,
     interactZ: -13.2,
     hidePos: [-34, 0, -18],
-    exitPos: [-34, -12.8],
     interactRadius: 3.2,
   },
   {
@@ -133,7 +103,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -28.5,
     interactZ: -18,
     hidePos: [-34, 5.6, -18],
-    exitPos: [-28.2, -18],
     interactRadius: 3.2,
   },
   {
@@ -143,7 +112,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -17,
     interactZ: -12.4,
     hidePos: [-17, 0, -17],
-    exitPos: [-17, -12.0],
     interactRadius: 3.2,
   },
   {
@@ -153,7 +121,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -12.0,
     interactZ: -17,
     hidePos: [-17, 5.2, -17],
-    exitPos: [-11.8, -17],
     interactRadius: 3.2,
   },
 ];

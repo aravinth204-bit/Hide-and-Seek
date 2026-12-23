@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group } from 'three';
 import { CharacterModel } from './CharacterModel';
-import type { CharacterCustomization } from './characterCustomization';
+import type { Skin } from './skins';
 import {
   TEST_OBSTACLES,
   type CharacterAnimState,
@@ -22,8 +22,10 @@ interface PlayerControllerProps {
   arenaLimit?: number;
   initialPosition?: [number, number, number];
   canMove?: boolean;
+  /** Multiplies walk and run speed (power-up) */
+  speedScaleRef?: React.MutableRefObject<number>;
   overridePosition?: [number, number, number] | null;
-  customization?: CharacterCustomization;
+  skin?: Skin;
   /** Rendered instead of the character (prop disguise) */
   children?: ReactNode;
   touchInputRef?: React.MutableRefObject<TouchInputState>;
@@ -61,8 +63,9 @@ export function PlayerController({
   arenaLimit = ARENA_LIMIT,
   initialPosition = [0, 0, 0],
   canMove = true,
+  speedScaleRef,
   overridePosition = null,
-  customization,
+  skin,
   children,
   touchInputRef,
   onTransformUpdate,
@@ -151,7 +154,9 @@ export function PlayerController({
       inputZ /= inputLen;
     }
 
-    const targetSpeed = hasInput ? (isSprinting ? RUN_SPEED : WALK_SPEED) : 0;
+    const targetSpeed = hasInput
+      ? (isSprinting ? RUN_SPEED : WALK_SPEED) * (speedScaleRef?.current ?? 1)
+      : 0;
     const targetVx = inputX * targetSpeed;
     const targetVz = inputZ * targetSpeed;
 
@@ -249,7 +254,7 @@ export function PlayerController({
   return (
     <group ref={playerGroupRef} position={initialPosition}>
       {children ?? (
-        <CharacterModel animStateRef={animStateRef} customization={customization} />
+        <CharacterModel animStateRef={animStateRef} skin={skin} />
       )}
     </group>
   );

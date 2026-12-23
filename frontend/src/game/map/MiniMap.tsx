@@ -1,10 +1,12 @@
 import { memo, useEffect, useRef } from 'react';
+import { POWERS, type PowerState } from '../offline/powerUps';
 import type { OfflineParticipant } from '../offline/offlineTypes';
 import { INTERACTIVE_HIDING_SPOTS } from './hidingSpots';
 import { MAP_HALF_SIZE, SMALL_TOWN_COLLIDERS, TREES } from './smallTownData';
 
 interface MiniMapProps {
   participantsRef: React.MutableRefObject<OfflineParticipant[]>;
+  powersRef: React.MutableRefObject<PowerState>;
   showHidingSpots: boolean;
   showSeekers: boolean;
 }
@@ -15,11 +17,13 @@ const OBSTACLES = SMALL_TOWN_COLLIDERS.filter((c) => !c.id.startsWith('tree-'));
 /** North-up town map. Markers move by direct DOM updates, so React never re-renders for them. */
 export const MiniMap = memo(function MiniMap({
   participantsRef,
+  powersRef,
   showHidingSpots,
   showSeekers,
 }: MiniMapProps) {
   const meRef = useRef<SVGPathElement>(null);
   const seekersRef = useRef<SVGGElement>(null);
+  const pickupsRef = useRef<SVGGElement>(null);
 
   useEffect(() => {
     const update = () => {
@@ -37,11 +41,22 @@ export const MiniMap = memo(function MiniMap({
         dot.setAttribute('visibility', s ? 'visible' : 'hidden');
         if (s) dot.setAttribute('transform', `translate(${s.x.toFixed(1)} ${s.z.toFixed(1)})`);
       });
+      Array.from(pickupsRef.current?.children ?? []).forEach((mark, i) => {
+        const pickup = powersRef.current.pickups[i];
+        const shown = pickup && pickup.hiddenFor === 0;
+        mark.setAttribute('visibility', shown ? 'visible' : 'hidden');
+        if (!shown) return;
+        mark.setAttribute('fill', POWERS[pickup.kind].color);
+        mark.setAttribute(
+          'transform',
+          `translate(${pickup.position.x} ${pickup.position.z}) rotate(45)`
+        );
+      });
     };
     update();
     const id = window.setInterval(update, 100);
     return () => window.clearInterval(id);
-  }, [participantsRef, showSeekers]);
+  }, [participantsRef, powersRef, showSeekers]);
 
   return (
     <svg
@@ -72,6 +87,11 @@ export const MiniMap = memo(function MiniMap({
         INTERACTIVE_HIDING_SPOTS.map((s) => (
           <circle key={s.id} cx={s.interactX} cy={s.interactZ} r={1.7} fill="#22d3ee" />
         ))}
+      <g ref={pickupsRef} stroke="#fff" strokeWidth={0.8}>
+        {[0, 1, 2].map((i) => (
+          <rect key={i} x={-2.6} y={-2.6} width={5.2} height={5.2} visibility="hidden" />
+        ))}
+      </g>
       {showSeekers && (
         <g ref={seekersRef} fill="#ef4444" stroke="#fff" strokeWidth={0.8}>
           <circle r={3} visibility="hidden" />

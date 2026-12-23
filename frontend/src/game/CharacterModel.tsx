@@ -8,13 +8,11 @@ import {
   type AnimationAction,
   type Group,
   type Mesh,
+  type MeshStandardMaterial,
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { CharacterAnimState } from './types';
-import {
-  DEFAULT_CUSTOMIZATION,
-  type CharacterCustomization,
-} from './characterCustomization';
+import { CLASSIC_SKIN, skinMaterial, type Skin } from './skins';
 
 const CHARACTER_URL = '/models/character.glb';
 const ANIM_STATES: CharacterAnimState[] = ['idle', 'walk', 'run', 'jump'];
@@ -22,7 +20,7 @@ const TARGET_HEIGHT = 1.65;
 
 interface CharacterModelProps {
   animStateRef: React.MutableRefObject<CharacterAnimState>;
-  customization?: CharacterCustomization;
+  skin?: Skin;
   onLoaded?: () => void;
 }
 
@@ -48,7 +46,7 @@ class CharacterErrorBoundary extends Component<
 
 function FallbackCharacter({
   animStateRef,
-  customization = DEFAULT_CUSTOMIZATION,
+  skin = CLASSIC_SKIN,
 }: CharacterModelProps) {
   const bodyRef = useRef<Group>(null);
   const animTime = useRef(0);
@@ -68,11 +66,11 @@ function FallbackCharacter({
     <group ref={bodyRef}>
       <mesh position={[0, 0.5, 0]} castShadow receiveShadow>
         <capsuleGeometry args={[0.24, 0.55, 6, 12]} />
-        <meshStandardMaterial color={customization.outfitColor} roughness={0.5} />
+        <meshStandardMaterial color={skin.jacket} roughness={0.5} />
       </mesh>
       <mesh position={[0, 1.25, 0]} castShadow>
         <sphereGeometry args={[0.24, 14, 14]} />
-        <meshStandardMaterial color={customization.skinColor} roughness={0.55} />
+        <meshStandardMaterial color="#f1c27d" roughness={0.55} />
       </mesh>
       <mesh position={[-0.08, 1.27, 0.2]}>
         <sphereGeometry args={[0.04, 8, 8]} />
@@ -88,7 +86,7 @@ function FallbackCharacter({
 
 function MixamoCharacter({
   animStateRef,
-  customization,
+  skin = CLASSIC_SKIN,
   onLoaded,
 }: CharacterModelProps) {
   const { scene, animations } = useGLTF(CHARACTER_URL);
@@ -109,12 +107,7 @@ function MixamoCharacter({
       if (mesh.isMesh) {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        if (customization?.outfitColor && mesh.material && !Array.isArray(mesh.material)) {
-          const mat = mesh.material as { color?: { set: (c: string) => void }; map?: unknown };
-          if (!mat.map && mat.color) {
-            mat.color.set(customization.outfitColor);
-          }
-        }
+        mesh.material = skinMaterial(mesh.material as MeshStandardMaterial, skin);
       }
     });
 
@@ -131,7 +124,7 @@ function MixamoCharacter({
       scale: computedScale,
       offsetY: computedOffsetY,
     };
-  }, [scene, customization?.outfitColor]);
+  }, [scene, skin]);
 
   useEffect(() => {
     const mixer = new AnimationMixer(clonedScene);
@@ -182,11 +175,11 @@ function MixamoCharacter({
 
 export function CharacterModel({
   animStateRef,
-  customization,
+  skin = CLASSIC_SKIN,
   onLoaded,
 }: CharacterModelProps) {
   const fallback = (
-    <FallbackCharacter animStateRef={animStateRef} customization={customization} />
+    <FallbackCharacter animStateRef={animStateRef} skin={skin} />
   );
 
   return (
@@ -194,7 +187,7 @@ export function CharacterModel({
       <Suspense fallback={fallback}>
         <MixamoCharacter
           animStateRef={animStateRef}
-          customization={customization}
+          skin={skin}
           onLoaded={onLoaded}
         />
       </Suspense>

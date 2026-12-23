@@ -1,9 +1,13 @@
+import { CLASSIC_SKIN, SKINS } from '../skins';
 import { DIFFICULTIES, type Difficulty } from './offlineTypes';
 
 export interface Progress {
   coins: number;
   bestScore: number;
   difficulty: Difficulty;
+  /** Skin being worn */
+  skin: string;
+  ownedSkins: string[];
 }
 
 const KEY = 'hide-and-seek-progress';
@@ -15,11 +19,17 @@ export function loadProgress(): Progress {
   } catch {
     // Storage blocked or corrupt: start fresh
   }
+  const owned = Array.isArray(saved.ownedSkins) ? saved.ownedSkins : [];
+  const ownedSkins = SKINS.map((s) => s.id).filter(
+    (id) => id === CLASSIC_SKIN.id || owned.includes(id)
+  );
   return {
     coins: Number(saved.coins) || 0,
     bestScore: Number(saved.bestScore) || 0,
     difficulty:
       saved.difficulty && saved.difficulty in DIFFICULTIES ? saved.difficulty : 'medium',
+    skin: saved.skin && ownedSkins.includes(saved.skin) ? saved.skin : CLASSIC_SKIN.id,
+    ownedSkins,
   };
 }
 

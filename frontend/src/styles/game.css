@@ -703,3 +703,12 @@
     height: 96px;
   }
 }
+
+.power-pill {
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid;
+  background: rgba(11, 15, 31, 0.88);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
