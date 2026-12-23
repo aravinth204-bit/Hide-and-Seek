@@ -15,6 +15,13 @@ import {
   type ColliderBox,
 } from './map/collision';
 
+export interface Teleport {
+  x: number;
+  z: number;
+  /** Also turn the player this way and the camera to its starting angle */
+  yaw?: number;
+}
+
 interface PlayerControllerProps {
   playerStateRef: React.MutableRefObject<PlayerStateRef>;
   cameraYawRef: React.MutableRefObject<number>;
@@ -25,6 +32,8 @@ interface PlayerControllerProps {
   /** Multiplies walk and run speed (power-up) */
   speedScaleRef?: React.MutableRefObject<number>;
   overridePosition?: [number, number, number] | null;
+  /** Set to move the player there at once (through a door); cleared when done */
+  teleportRef?: React.MutableRefObject<Teleport | null>;
   skin?: Skin;
   /** Rendered instead of the character (prop disguise) */
   children?: ReactNode;
@@ -65,6 +74,7 @@ export function PlayerController({
   canMove = true,
   speedScaleRef,
   overridePosition = null,
+  teleportRef,
   skin,
   children,
   touchInputRef,
@@ -110,6 +120,18 @@ export function PlayerController({
     const dt = Math.min(delta, 0.05);
     const group = playerGroupRef.current;
     if (!group) return;
+
+    if (teleportRef?.current) {
+      const { x, z, yaw } = teleportRef.current;
+      teleportRef.current = null;
+      group.position.set(x, 0, z);
+      velocityRef.current = { x: 0, y: 0, z: 0 };
+      if (yaw !== undefined) {
+        yawRef.current = yaw;
+        group.rotation.y = yaw;
+        cameraYawRef.current = 0;
+      }
+    }
 
     // Locked inside a tree or kenaru (well) hiding spot
     if (overridePosition) {

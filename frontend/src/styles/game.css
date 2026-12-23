@@ -652,6 +652,24 @@
   box-shadow: 0 8px 24px rgba(6, 182, 212, 0.35);
 }
 
+/* Black flash that hides the cut between the street and a room */
+.door-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  animation: door-fade 0.55s ease-out;
+}
+
+@keyframes door-fade {
+  0%,
+  35% {
+    opacity: 1;
+  }
+}
+
 /* Phone in landscape: use the free space between joystick and buttons */
 @media (max-height: 500px) {
   .offline-bottom-hud {

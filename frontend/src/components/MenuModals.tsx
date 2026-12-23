@@ -358,6 +358,27 @@ export function MenuModals({
           <li className="rule-item">
             <Sparkles size={18} className="rule-icon" />
             <div>
+              <div className="rule-title">Townspeople</div>
+              <div className="rule-desc">
+                Walk or stand next to someone strolling on the road and you blend in: Seekers only
+                notice you up close. Running gives you away.
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
+              <div className="rule-title">Inside the Houses</div>
+              <div className="rule-desc">
+                Open a front door in the Residential zone, walk in, and hide in the Cupboard, Bed,
+                Sofa or Trunk. Seekers come in and open some of the furniture, so listen for the
+                heartbeat and run if they get close. As the Seeker, go in and search it yourself.
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
               <div className="rule-title">Power-ups</div>
               <div className="rule-desc">
                 Run into a glowing gem. Hiders get Speed, Invisible or Freeze Seekers; Seekers get

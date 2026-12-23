@@ -1,3 +1,4 @@
+import { ROOMS } from '../map/rooms';
 import type { CharacterAnimState } from '../types';
 
 export type OfflinePhase = 'SETUP' | 'HIDING' | 'SEEKING' | 'FINISHED';
@@ -24,6 +25,9 @@ export interface OfflineParticipant {
   thaw: number;
   /** Seconds left in which a freed player cannot be caught */
   safeFor: number;
+  /** House this player is in (x and z are then inside its room), and the furniture hidden in */
+  room: number | null;
+  furniture: number | null;
 }
 
 export const BOT_NAMES = [
@@ -65,6 +69,9 @@ export const DIFFICULTIES: Record<
     rescuers: number;
     rescueDelay: number;
     guardChance: number;
+    /** Seeker bots: how often a patrol turns into a look inside a house, and how much they open */
+    houseChance: number;
+    furnitureChecks: number;
     /** When you are the seeker */
     seekSeconds: number;
     radarLastSeconds: number;
@@ -84,7 +91,9 @@ export const DIFFICULTIES: Record<
     rescuers: 1,
     rescueDelay: 14,
     guardChance: 0.15,
-    seekSeconds: 240,
+    houseChance: 0.1,
+    furnitureChecks: 1,
+    seekSeconds: 270,
     radarLastSeconds: 240,
     showHiderNames: true,
     showSeekersOnMap: true,
@@ -101,7 +110,9 @@ export const DIFFICULTIES: Record<
     rescuers: 1,
     rescueDelay: 9,
     guardChance: 0.3,
-    seekSeconds: 180,
+    houseChance: 0.18,
+    furnitureChecks: 2,
+    seekSeconds: 210,
     radarLastSeconds: 90,
     showHiderNames: false,
     showSeekersOnMap: false,
@@ -118,7 +129,9 @@ export const DIFFICULTIES: Record<
     rescuers: 1,
     rescueDelay: 6,
     guardChance: 0.45,
-    seekSeconds: 150,
+    houseChance: 0.25,
+    furnitureChecks: 3,
+    seekSeconds: 180,
     radarLastSeconds: 45,
     showHiderNames: false,
     showSeekersOnMap: false,
@@ -165,7 +178,15 @@ export const HIDING_SPOTS: [number, number, number][] = [
   [34, 0, 39.2],
   [19, 0, 41.2],
   [38, 0, 25.0],
+  // Front doors: these hiders go in and hide in the furniture. Keep last, see spotRoom.
+  ...ROOMS.map(({ door }): [number, number, number] => [door.x, 0, door.z]),
 ];
+
+/** The house a hiding spot leads into, or null for an outdoor spot */
+export function spotRoom(index: number): number | null {
+  const room = index - (HIDING_SPOTS.length - ROOMS.length);
+  return room < 0 ? null : room;
+}
 
 /** Waypoints used by the Bot Seeker to patrol all 4 zones. */
 export const PATROL_WAYPOINTS: [number, number][] = [

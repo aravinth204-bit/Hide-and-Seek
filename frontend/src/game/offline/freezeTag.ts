@@ -2,6 +2,7 @@ import { resolveHorizontalCollisions } from '../map/collision';
 import type { Point } from '../map/navigation';
 import { SMALL_TOWN_COLLIDERS } from '../map/smallTownData';
 import { BOT_RADIUS, pickEscapeSpot, type BotBrain } from './botAI';
+import { leaveRoom } from './houseVisit';
 import type { DIFFICULTIES, Difficulty, OfflineParticipant } from './offlineTypes';
 
 /** Freeze: caught hiders turn to ice and friends can free them. Classic: caught means out. */
@@ -13,7 +14,7 @@ export const RESCUE_POINTS = 75;
 /** Caught again after this many rescues, a hider stays frozen: rounds must be winnable */
 export const RESCUES_PER_PLAYER = 1;
 /** Extra time for a human seeker, who has to catch many hiders twice */
-export const FREEZE_EXTRA_SECONDS = 60;
+export const FREEZE_EXTRA_SECONDS = 90;
 const RESCUE_SECONDS = 2;
 const SAFE_SECONDS = 3;
 /** Bots do not walk up to ice with a seeker this close to it */
@@ -75,6 +76,7 @@ export function stepRescues(
       if (nearest >= 0) {
         brains[nearest].rescueId = friend.id;
         list[nearest].y = 0; // out of the tree or well
+        leaveRoom(list[nearest]);
       }
     }
 

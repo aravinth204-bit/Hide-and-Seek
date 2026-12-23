@@ -1,8 +1,9 @@
+import { ROOMS } from './rooms';
 import { TREES } from './smallTownData';
 
 export interface InteractiveHidingSpot {
   id: string;
-  kind: 'tree' | 'well' | 'house' | 'maadi';
+  kind: 'tree' | 'well' | 'house' | 'maadi' | 'furniture' | 'exit';
   label: string;
   /** World X, Z where the player approaches the spot */
   interactX: number;
@@ -10,6 +11,9 @@ export interface InteractiveHidingSpot {
   /** World X, Y, Z where the player sits while hidden */
   hidePos: [number, number, number];
   interactRadius: number;
+  /** Houses, furniture and exits: which house, and which piece of its furniture */
+  room?: number;
+  furniture?: number;
 }
 
 export const WELL_POSITION: [number, number] = [30, -32];
@@ -50,16 +54,19 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
       interactRadius: 2.8,
     })
   ),
-  // Residential Houses: Inside (Door) & Maadi (Rooftop)
-  {
-    id: 'house-1-inside',
-    kind: 'house',
-    label: 'Red House (Inside)',
-    interactX: -34,
-    interactZ: -29.2,
-    hidePos: [-34, 0, -34],
-    interactRadius: 3.2,
-  },
+  // Residential Houses: front doors, then Maadi (Rooftop)
+  ...ROOMS.map(
+    ({ name, house, door }, room): InteractiveHidingSpot => ({
+      id: `house-${room + 1}-door`,
+      kind: 'house',
+      label: name,
+      interactX: door.x,
+      interactZ: door.z,
+      hidePos: [house.x, 0, house.z],
+      interactRadius: 3.2,
+      room,
+    })
+  ),
   {
     id: 'house-1-maadi',
     kind: 'maadi',
@@ -67,15 +74,6 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactX: -28.2,
     interactZ: -34,
     hidePos: [-34, 5.7, -34],
-    interactRadius: 3.2,
-  },
-  {
-    id: 'house-2-inside',
-    kind: 'house',
-    label: 'Yellow House (Inside)',
-    interactX: -18,
-    interactZ: -29.2,
-    hidePos: [-18, 0, -34],
     interactRadius: 3.2,
   },
   {
@@ -88,30 +86,12 @@ export const INTERACTIVE_HIDING_SPOTS: InteractiveHidingSpot[] = [
     interactRadius: 3.2,
   },
   {
-    id: 'house-3-inside',
-    kind: 'house',
-    label: 'Blue House (Inside)',
-    interactX: -34,
-    interactZ: -13.2,
-    hidePos: [-34, 0, -18],
-    interactRadius: 3.2,
-  },
-  {
     id: 'house-3-maadi',
     kind: 'maadi',
     label: 'Blue House Maadi',
     interactX: -28.5,
     interactZ: -18,
     hidePos: [-34, 5.6, -18],
-    interactRadius: 3.2,
-  },
-  {
-    id: 'house-4-inside',
-    kind: 'house',
-    label: 'Purple House (Inside)',
-    interactX: -17,
-    interactZ: -12.4,
-    hidePos: [-17, 0, -17],
     interactRadius: 3.2,
   },
   {

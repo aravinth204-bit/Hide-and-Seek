@@ -1,18 +1,22 @@
 import { clampToBounds, resolveHorizontalCollisions } from '../map/collision';
 import { canSee, findPath, isPathClear, type Point } from '../map/navigation';
+import { ROOMS, houseAt } from '../map/rooms';
 import { PLAYER_ARENA_LIMIT, SMALL_TOWN_COLLIDERS } from '../map/smallTownData';
 import {
   CONCEALED_VISION,
   HIDING_SPOTS,
   PATROL_WAYPOINTS,
   TAG_DISTANCE,
+  spotRoom,
   type DIFFICULTIES,
   type Difficulty,
   type OfflineParticipant,
 } from './offlineTypes';
+import { hideInRoom, startVisit, stepVisit, type HouseVisit } from './houseVisit';
 
 export const BOT_RADIUS = 0.42;
-const WAYPOINT_REACHED = 0.35;
+// Small: turning early at a corner walks into it
+const WAYPOINT_REACHED = 0.15;
 const REPATH_DISTANCE = 2;
 
 export interface BotBrain {
@@ -30,8 +34,10 @@ export interface BotBrain {
   noticedFor: number;
   /** Hiders: frozen friend it is on the way to free */
   rescueId: string | null;
-  /** Seekers: ice to check on before the next patrol point */
+  /** Seekers: ice or a house to check on before the next patrol point */
   guard: Point | null;
+  /** Seekers: set while inside a house */
+  visit: HouseVisit | null;
 }
 
 export const createBrain = (patrolIndex: number): BotBrain => ({
@@ -46,6 +52,7 @@ export const createBrain = (patrolIndex: number): BotBrain => ({
   noticedFor: 0,
   rescueId: null,
   guard: null,
+  visit: null,
 });
 
 /** Walks one step toward the goal around obstacles. Returns false once it can get no closer. */
@@ -114,6 +121,8 @@ export interface SeekTarget extends Point {
   id: string;
   y: number;
   concealed: boolean;
+  room: number | null;
+  furniture: number | null;
 }
 
 /** One frame of a seeker bot: chase who it sees, else check the last clue, else patrol. Returns a tagged id. */
@@ -126,6 +135,7 @@ export function stepSeeker(
   dt: number
 ): string | null {
   brain.tagCooldown = Math.max(0, brain.tagCooldown - dt);
+  if (brain.visit) return stepVisit(bot, brain, hiders, level, dt);
 
   // Stick with the current chase unless someone is far closer. Otherwise a bot between
   // two hiders flips target every frame, re-planning its path and going nowhere.
@@ -136,6 +146,7 @@ export function stepSeeker(
   let seen: SeekTarget | null = null;
   let seenDist = Infinity;
   for (const h of hiders) {
+    if (h.room !== null) continue;
     const d = Math.hypot(h.x - bot.x, h.z - bot.z);
     const range = brain.heard
       ? TAG_DISTANCE
@@ -163,13 +174,22 @@ export function stepSeeker(
 
   if (brain.heard) {
     const near = Math.hypot(brain.heard.x - bot.x, brain.heard.z - bot.z) < 1.5;
-    if (near || !stepBot(bot, brain, brain.heard, level.chaseSpeed, dt)) brain.heard = null;
+    if (near || !stepBot(bot, brain, brain.heard, level.chaseSpeed, dt)) {
+      const room = houseAt(brain.heard);
+      brain.heard = null;
+      if (room !== null) startVisit(bot, brain, room, true, level);
+    }
     return null;
   }
 
   if (brain.suspect) {
     const near = Math.hypot(brain.suspect.x - bot.x, brain.suspect.z - bot.z) < 1.5;
-    if (near || !stepBot(bot, brain, brain.suspect, level.chaseSpeed, dt)) brain.suspect = null;
+    if (near || !stepBot(bot, brain, brain.suspect, level.chaseSpeed, dt)) {
+      const room = houseAt(brain.suspect);
+      brain.suspect = null;
+      // Lost someone at a front door: they must have gone in
+      if (room !== null) startVisit(bot, brain, room, true, level);
+    }
     return null;
   }
 
@@ -177,9 +197,16 @@ export function stepSeeker(
   const goal = brain.guard ?? { x: wx, z: wz };
   const arrived = Math.hypot(goal.x - bot.x, goal.z - bot.z) < 2.2;
   if (arrived || !stepBot(bot, brain, goal, level.patrolSpeed, dt)) {
-    if (brain.guard) brain.guard = null;
-    else {
+    if (brain.guard) {
+      const room = houseAt(brain.guard);
+      brain.guard = null;
+      if (room !== null) startVisit(bot, brain, room, false, level);
+    } else {
       brain.patrolIndex++;
+      if (Math.random() < level.houseChance) {
+        brain.guard = { ...ROOMS[Math.floor(Math.random() * ROOMS.length)].door };
+        return null;
+      }
       if (ice.length > 0 && Math.random() < level.guardChance) {
         const { x, z } = ice[Math.floor(Math.random() * ice.length)];
         brain.guard = { x, z };
@@ -195,7 +222,7 @@ const HELP_DISTANCE = 1.6;
 /** Time a hider takes to react: enough for a fast seeker to win the ambush */
 const REACTION_SECONDS = 0.45;
 
-/** A free spot well away from the seeker that does not mean running past it */
+/** A free outdoor spot (houses are too slow to search twice) well away from the seeker that does not mean running past it */
 export function pickEscapeSpot(bot: OfflineParticipant, seeker: Point, taken: number[]): number | null {
   const awayX = bot.x - seeker.x;
   const awayZ = bot.z - seeker.z;
@@ -205,7 +232,7 @@ export function pickEscapeSpot(bot: OfflineParticipant, seeker: Point, taken: nu
     fromSeeker: Math.hypot(x - seeker.x, z - seeker.z),
     away: (x - bot.x) * awayX + (z - bot.z) * awayZ > 0,
   }))
-    .filter((o) => !taken.includes(o.index) && o.run > 8 && o.fromSeeker > 14)
+    .filter((o) => !taken.includes(o.index) && spotRoom(o.index) === null && o.run > 8 && o.fromSeeker > 14)
     .sort((a, b) => Number(b.away) - Number(a.away) || a.run - b.run)
     .slice(0, 4);
   return options.length > 0 ? options[Math.floor(Math.random() * options.length)].index : null;
@@ -221,10 +248,12 @@ export function stepHider(
   brain: BotBrain,
   seekers: OfflineParticipant[],
   takenSpots: number[],
+  everyone: OfflineParticipant[],
   friend: OfflineParticipant | null,
   level: (typeof DIFFICULTIES)[Difficulty],
   dt: number
 ): boolean {
+  if (bot.room !== null) return false; // sitting tight in the furniture
   let bolted = false;
 
   if (friend) {
@@ -273,6 +302,11 @@ export function stepHider(
   const speed = seekers.length > 0 ? level.fleeSpeed : 6.8;
   // Paths to a tree can end just out of reach of its trunk: that is close enough to climb
   if (left < HIDE_REACHED || (!stepBot(bot, brain, { x, z }, speed, dt) && left < CLIMB_REACH)) {
+    const room = spotRoom(bot.targetSpotIndex % HIDING_SPOTS.length);
+    if (room !== null) {
+      hideInRoom(bot, room, everyone);
+      return bolted;
+    }
     // Tuck cleanly into the hiding spot (up in tree / inside kenaru / behind cover)
     bot.x = x;
     bot.y = y;

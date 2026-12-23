@@ -35,7 +35,17 @@ import {
 import { startMusic, stopMusic } from '../audio/music';
 import { GRAPHICS, getSettings } from '../settings';
 import { Animals } from '../map/Animals';
+import { Townspeople } from '../map/Townspeople';
+import { isBlendingIn, type Townsperson } from '../map/townsfolk';
 import { MiniMap } from '../map/MiniMap';
+import { RoomScene } from '../map/RoomScene';
+import {
+  ROOMS,
+  ROOM_COLLIDERS,
+  ROOM_SPOTS,
+  townDistance,
+  townPosition,
+} from '../map/rooms';
 import { SmallTownMap } from '../map/SmallTownMap';
 import {
   PLAYER_ARENA_LIMIT,
@@ -58,6 +68,7 @@ import {
   type GameMode,
   type RescueEvent,
 } from './freezeTag';
+import { enterRoom, leaveRoom } from './houseVisit';
 import { IceBlocks } from './IceBlocks';
 import { PowerUpPickups } from './PowerUpPickups';
 import {
@@ -70,7 +81,7 @@ import {
   type PowerState,
 } from './powerUps';
 import { loadProgress, saveProgress, type Progress } from './progress';
-import { PlayerController } from '../PlayerController';
+import { PlayerController, type Teleport } from '../PlayerController';
 import { ThirdPersonCamera } from '../ThirdPersonCamera';
 import { CharacterModel } from '../CharacterModel';
 import { getSkin, type Skin } from '../skins';
@@ -114,6 +125,8 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
   staysWhenOut,
 }: OfflineBotMeshProps) {
   const groupRef = useRef<import('three').Group>(null);
+  const bodyRef = useRef<import('three').Group>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
   const animStateRef = useRef<CharacterAnimState>('idle');
 
   useFrame(() => {
@@ -121,15 +134,27 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
     const g = groupRef.current;
     if (!p || !g) return;
 
+    const viewerRoom = participantRef.current[0].room;
+    const isHere = p.room === viewerRoom;
     g.visible = !p.isOut || staysWhenOut;
-    g.position.set(p.x, p.y, p.z);
+    if (bodyRef.current) bodyRef.current.visible = isHere && p.furniture === null;
+    // From the street, the name of someone indoors floats over the house
+    if (labelRef.current) labelRef.current.hidden = !isHere && viewerRoom !== null;
+    if (p.room !== null && !isHere) {
+      const { house } = ROOMS[p.room];
+      g.position.set(house.x, 5, house.z);
+    } else {
+      g.position.set(p.x, p.y, p.z);
+    }
     g.rotation.y = p.rotation;
     animStateRef.current = p.animState;
   });
 
   return (
     <group ref={groupRef}>
-      <CharacterModel animStateRef={animStateRef} />
+      <group ref={bodyRef}>
+        <CharacterModel animStateRef={animStateRef} />
+      </group>
       {showLabel && <Html
         position={[0, 2.25, 0]}
         center
@@ -137,6 +162,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
         style={{ pointerEvents: 'none' }}
       >
         <div
+          ref={labelRef}
           style={{
             padding: '2px 8px',
             borderRadius: '9999px',
@@ -256,6 +282,8 @@ const LIGHTING_PRESETS: Record<
   },
 };
 
+const INDOOR_DARK = '#1c1412';
+
 interface OfflineSceneProps {
   participantsRef: React.MutableRefObject<OfflineParticipant[]>;
   participantsSnapshot: OfflineParticipant[];
@@ -266,6 +294,7 @@ interface OfflineSceneProps {
   /** A whistle seeker bots have yet to react to */
   noiseRef: React.MutableRefObject<Point | null>;
   powersRef: React.MutableRefObject<PowerState>;
+  townRef: React.MutableRefObject<Townsperson[]>;
   /** Hiders' names are showing (reveal power) */
   revealHiders: boolean;
   onPowerTaken: (kind: PowerKind) => void;
@@ -278,6 +307,9 @@ interface OfflineSceneProps {
   disguise: DisguiseKind;
   skin: Skin;
   activeHidingSpot: InteractiveHidingSpot | null;
+  /** House the human is in, or null outdoors */
+  room: number | null;
+  teleportRef: React.MutableRefObject<Teleport | null>;
   touchInputRef: React.MutableRefObject<TouchInputState>;
   onBotTag: (seekerId: string, targetId: string) => void;
   onNearSpotChange: (spot: InteractiveHidingSpot | null) => void;
@@ -292,6 +324,7 @@ function OfflineScene({
   onRescue,
   noiseRef,
   powersRef,
+  townRef,
   revealHiders,
   onPowerTaken,
   onHiderBolt,
@@ -302,11 +335,14 @@ function OfflineScene({
   disguise,
   skin,
   activeHidingSpot,
+  room,
+  teleportRef,
   touchInputRef,
   onBotTag,
   onNearSpotChange,
 }: OfflineSceneProps) {
   const lighting = LIGHTING_PRESETS[timeOfDay];
+  const isIndoors = room !== null;
   // The scene is re-keyed every round, so the snapshot at mount holds the spawn points
   const [spawn] = useState<[number, number, number]>(() => {
     const me = participantsSnapshot.find((p) => p.isHuman);
@@ -325,6 +361,7 @@ function OfflineScene({
     participantsSnapshot.map((_, i) => createBrain(i * 7))
   );
   const speedScaleRef = useRef(1);
+  const spectatePointRef = useRef({ x: 0, y: 0, z: 0 });
   const lastNearSpotIdRef = useRef<string | null>(null);
 
   useFrame((_state, delta) => {
@@ -348,11 +385,12 @@ function OfflineScene({
         );
       }
 
-      // Detect nearest climbable tree or kenaru (well)
-      if (!humanIsOut && human.role === 'hider') {
+      // Detect the nearest tree, well, door or piece of furniture. Seekers only use houses.
+      if (!humanIsOut && (human.role === 'hider' || phase === 'SEEKING')) {
         let near: InteractiveHidingSpot | null = null;
         let nearDist = Infinity;
-        for (const spot of INTERACTIVE_HIDING_SPOTS) {
+        for (const spot of human.room === null ? INTERACTIVE_HIDING_SPOTS : ROOM_SPOTS) {
+          if (human.role === 'seeker' && spot.kind !== 'house' && human.room === null) continue;
           const d = Math.hypot(human.x - spot.interactX, human.z - spot.interactZ);
           if (d <= spot.interactRadius && d < nearDist) {
             near = spot;
@@ -393,18 +431,25 @@ function OfflineScene({
                 !(p.isHuman && powers.active.invisible)
             )
             .map((p) => {
-              // Nobody can reach inside a house: a hidden human is found from its door instead
-              if (p.isHuman && activeHidingSpot) {
+              const { room, furniture } = p;
+              // Up a tree or on a roof: found from the ground below
+              if (p.isHuman && activeHidingSpot && room === null) {
                 return {
                   id: p.id,
+                  room,
+                  furniture,
                   x: activeHidingSpot.interactX,
                   y: 0,
                   z: activeHidingSpot.interactZ,
                   concealed: true,
                 };
               }
-              const isProp = p.isHuman && disguise !== 'human' && p.animState === 'idle';
-              return { id: p.id, x: p.x, y: p.y, z: p.z, concealed: isProp };
+              const concealed =
+                p.isHuman &&
+                (disguise === 'human'
+                  ? isBlendingIn(p, townRef.current)
+                  : p.animState === 'idle');
+              return { id: p.id, x: p.x, y: p.y, z: p.z, concealed, room, furniture };
             })
         : [];
 
@@ -442,10 +487,13 @@ function OfflineScene({
         return;
       }
       const friend = ice.find((p) => p.id === brain.rescueId) ?? null;
-      const bolted = stepHider(bot, brain, seekers, takenSpots, friend, level, dt);
+      const bolted = stepHider(bot, brain, seekers, takenSpots, list, friend, level, dt);
       if (bolted && humanIsSeeker) onHiderBolt();
     });
     noiseRef.current = null;
+    if (spectateTarget) {
+      Object.assign(spectatePointRef.current, { y: spectateTarget.y }, townPosition(spectateTarget));
+    }
   });
 
   const me = participantsSnapshot.find((p) => p.isHuman);
@@ -455,15 +503,20 @@ function OfflineScene({
     ? participantsSnapshot.find((p) => !p.isOut && !p.isHuman) ?? null
     : null;
 
+  const hiddenRoomView =
+    room !== null && activeHidingSpot?.kind === 'furniture' ? { ...ROOMS[room].origin, y: 0 } : null;
+
   return (
     <>
-      <color attach="background" args={[lighting.bg]} />
-      <fog attach="fog" args={[lighting.fog, timeOfDay === 'night' ? 18 : 45, timeOfDay === 'night' ? 58 : 115]} />
-      {timeOfDay !== 'night' && (
+      <color attach="background" args={[isIndoors ? INDOOR_DARK : lighting.bg]} />
+      <fog attach="fog" args={[isIndoors ? INDOOR_DARK : lighting.fog, timeOfDay === 'night' && !isIndoors ? 18 : 45, timeOfDay === 'night' ? 58 : 115]} />
+      {timeOfDay !== 'night' && !isIndoors && (
         <Sky sunPosition={lighting.sunPos} turbidity={timeOfDay === 'sunset' ? 8 : 4} rayleigh={timeOfDay === 'sunset' ? 2.2 : 0.8} />
       )}
 
-      <ambientLight intensity={lighting.ambient} />
+      {/* A lamp is on in every house */}
+      <ambientLight intensity={isIndoors ? 0.9 : lighting.ambient} />
+      {room !== null && <RoomScene room={room} />}
       <hemisphereLight args={[lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity]} />
       <directionalLight
         position={[38, 52, 28]}
@@ -526,8 +579,9 @@ function OfflineScene({
         <PlayerController
           playerStateRef={playerStateRef}
           cameraYawRef={cameraYawRef}
-          colliders={SMALL_TOWN_COLLIDERS}
-          arenaLimit={PLAYER_ARENA_LIMIT}
+          colliders={isIndoors ? ROOM_COLLIDERS : SMALL_TOWN_COLLIDERS}
+          arenaLimit={isIndoors ? Infinity : PLAYER_ARENA_LIMIT}
+          teleportRef={teleportRef}
           initialPosition={spawn}
           canMove={humanCanMove}
           speedScaleRef={speedScaleRef}
@@ -537,15 +591,20 @@ function OfflineScene({
           skin={skin}
           touchInputRef={touchInputRef}
         >
-          {disguise !== 'human' ? <DisguiseMesh kind={disguise} /> : undefined}
+          {/* Out of sight inside furniture */}
+          {activeHidingSpot?.kind === 'furniture' ? (
+            <group />
+          ) : disguise !== 'human' ? (
+            <DisguiseMesh kind={disguise} />
+          ) : undefined}
         </PlayerController>
       )}
 
       <ThirdPersonCamera
         playerStateRef={playerStateRef}
         cameraYawRef={cameraYawRef}
-        // Live object, moved every frame by the bot loop
-        spectatePosition={spectateTarget}
+        // Live object, moved every frame by the bot loop. Inside furniture: watch the whole room.
+        spectatePosition={hiddenRoomView ?? (spectateTarget && spectatePointRef.current)}
         touchInputRef={touchInputRef}
       />
     </>
@@ -566,6 +625,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [nextSeekerId, setNextSeekerId] = useState<string | null>(null);
   const [nearSpot, setNearSpot] = useState<InteractiveHidingSpot | null>(null);
   const [activeHidingSpot, setActiveHidingSpot] = useState<InteractiveHidingSpot | null>(null);
+  const [room, setRoom] = useState<number | null>(null);
+  /** Restarts the fade each time a door is used */
+  const [doorUses, setDoorUses] = useState(0);
   const [muted, setMuted] = useState(isSoundMuted);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
   const [seekerCount, setSeekerCount] = useState<1 | 2>(1);
@@ -583,6 +645,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     null
   );
   const { difficulty, mode } = progress;
+  const [blendingIn, setBlendingIn] = useState(false);
   const [rescue, setRescue] = useState<{ text: string; percent: number } | null>(null);
   const [isMobile] = useState(isMobileDevice);
   const [graphics] = useState(() => GRAPHICS[getSettings().graphics]);
@@ -608,6 +671,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const iceCountRef = useRef(0);
   const noiseRef = useRef<Point | null>(null);
   const powersRef = useRef<PowerState>(emptyPowers());
+  const townRef = useRef<Townsperson[]>([]);
+  const teleportRef = useRef<Teleport | null>(null);
   const timeLeftRef = useRef(HIDING_DURATION_SECONDS);
   // Score inputs for the current round
   const scoreRef = useRef({ tags: 0, bonus: 0, survived: 0, done: false });
@@ -694,6 +759,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         timesFrozen: 0,
         thaw: 0,
         safeFor: 0,
+        room: null,
+        furniture: null,
       };
     });
 
@@ -716,6 +783,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     setNextSeekerId(null);
     setNearSpot(null);
     setActiveHidingSpot(null);
+    setRoom(null);
+    teleportRef.current = null;
     setDisguise('human');
     setStamina(100);
     setHeartPulse(0);
@@ -774,6 +843,10 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       if (!seeker || !target || target.isOut || target.role !== 'hider') return;
       if (target.safeFor > 0) return;
 
+      // Caught indoors: ends up in the street, where friends can reach the ice
+      leaveRoom(target);
+      if (target.isHuman) setRoom(null);
+
       const caughtBefore = target.iceNumber !== null;
       target.isOut = true;
       if (!caughtBefore) {
@@ -782,7 +855,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         if (seeker.isHuman) scoreRef.current.tags += 1;
       }
       if (mode === 'freeze') {
-        const hidden = target.isHuman ? activeHidingSpot : null;
+        const hidden = target.isHuman && activeHidingSpot?.room === undefined ? activeHidingSpot : null;
         freeze(target, hidden ? { x: hidden.interactX, z: hidden.interactZ } : target);
         if (target.isHuman) {
           setActiveHidingSpot(null);
@@ -839,6 +912,27 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     [flashEvent]
   );
 
+  const searchFurniture = useCallback(
+    (spot: InteractiveHidingSpot) => {
+      const list = participantsRef.current;
+      const found = list.find(
+        (p) =>
+          !p.isHuman &&
+          p.role === 'hider' &&
+          !p.isOut &&
+          p.room === spot.room &&
+          p.furniture === spot.furniture
+      );
+      if (found) {
+        tagParticipant(list[0].id, found.id);
+      } else {
+        playHideToggle();
+        flashEvent(`${spot.label}: nobody here!`);
+      }
+    },
+    [tagParticipant, flashEvent]
+  );
+
   // Human Seeker tag action
   const handleHumanTag = useCallback(() => {
     if (phase !== 'SEEKING') return;
@@ -850,6 +944,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     let bestDist = TAG_DISTANCE + 0.01;
     for (const p of list) {
       if (p.isHuman || p.isOut || p.safeFor > 0 || p.role !== 'hider') continue;
+      if (p.furniture !== null) continue; // has to be searched
       const d = Math.hypot(p.x - me.x, p.z - me.z);
       if (d <= TAG_DISTANCE && d < bestDist) {
         bestDist = d;
@@ -859,16 +954,49 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
     if (closest) {
       tagParticipant(me.id, closest.id);
+    } else if (nearSpot?.kind === 'furniture') {
+      searchFurniture(nearSpot);
     } else {
       flashEvent('No hider within range! Get closer.');
     }
-  }, [phase, tagParticipant, flashEvent]);
+  }, [phase, nearSpot, tagParticipant, searchFurniture, flashEvent]);
 
   const toggleHidingSpot = useCallback(() => {
+    const me = participantsRef.current[0];
     if (activeHidingSpot) {
+      if (activeHidingSpot.kind === 'furniture') {
+        me.furniture = null;
+        teleportRef.current = { x: activeHidingSpot.interactX, z: activeHidingSpot.interactZ };
+      }
       setActiveHidingSpot(null);
       playHideToggle();
       flashEvent(`Exited ${activeHidingSpot.label}`);
+      return;
+    }
+    if (nearSpot?.kind === 'house' || nearSpot?.kind === 'exit') {
+      const next = nearSpot.kind === 'house' ? nearSpot.room ?? null : null;
+      if (next === null) leaveRoom(me);
+      else enterRoom(me, next);
+      teleportRef.current = { x: me.x, z: me.z, yaw: me.rotation };
+      setRoom(next);
+      setDoorUses((n) => n + 1);
+      playHideToggle();
+      return;
+    }
+    if (nearSpot?.kind === 'furniture') {
+      if (me.role === 'seeker') {
+        searchFurniture(nearSpot);
+        return;
+      }
+      const { room: house, furniture = null } = nearSpot;
+      if (participantsRef.current.some((p) => p !== me && p.room === house && p.furniture === furniture)) {
+        flashEvent(`Someone is already in the ${nearSpot.label}!`);
+        return;
+      }
+      me.furniture = furniture;
+      setActiveHidingSpot(nearSpot);
+      playHideToggle();
+      flashEvent(`Hidden: ${nearSpot.label}!`);
       return;
     }
     if (nearSpot) {
@@ -880,7 +1008,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           : `Climbed up ${nearSpot.label}!`
       );
     }
-  }, [activeHidingSpot, nearSpot, flashEvent]);
+  }, [activeHidingSpot, nearSpot, searchFurniture, flashEvent]);
 
   const cycleDisguise = useCallback(() => {
     setDisguise((cur) => {
@@ -895,9 +1023,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     const me = participantsRef.current[0];
     if (phase !== 'SEEKING' || !whistleReady || me.role !== 'hider' || me.isOut) return;
     playWhistle();
-    noiseRef.current = activeHidingSpot
-      ? { x: activeHidingSpot.interactX, z: activeHidingSpot.interactZ }
-      : { x: me.x, z: me.z };
+    const { x, z } = townPosition(me);
+    noiseRef.current =
+      activeHidingSpot && me.room === null
+        ? { x: activeHidingSpot.interactX, z: activeHidingSpot.interactZ }
+        : { x, z };
     scoreRef.current.bonus += WHISTLE_POINTS;
     setBonusPoints(scoreRef.current.bonus);
     setWhistleReady(false);
@@ -934,7 +1064,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     let bestDist = Infinity;
     for (const p of list) {
       if (p.isOut || p.role !== 'hider') continue;
-      const d = Math.hypot(p.x - me.x, p.z - me.z);
+      const d = townDistance(p, me);
       if (d < bestDist) {
         bestDist = d;
         closest = p;
@@ -945,12 +1075,15 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       setRadarHint('No hiders remaining!');
       return;
     }
+    const at = townPosition(closest);
     const zone =
-      closest.x < 0
-        ? closest.z < 0
+      closest.room !== null
+        ? ROOMS[closest.room].name
+        : at.x < 0
+        ? at.z < 0
           ? 'Residential (NW)'
           : 'Warehouse (SW)'
-        : closest.z < 0
+        : at.z < 0
         ? 'Park (NE)'
         : 'Market (SE)';
     setRadarHint(`Nearest Hider: ~${Math.round(bestDist)}m in ${zone}`);
@@ -1026,6 +1159,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     if (phase !== 'SEEKING') {
       setActivePowers([]);
       setRescue(null);
+      setBlendingIn(false);
       return;
     }
     const id = window.setInterval(() => {
@@ -1036,6 +1170,13 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
       const list = participantsRef.current;
       const me = list[0];
+      setBlendingIn(
+        me.role === 'hider' &&
+          !me.isOut &&
+          !activeHidingSpot &&
+          disguise === 'human' &&
+          isBlendingIn(me, townRef.current)
+      );
       const friend =
         me.role === 'hider' &&
         (me.isOut
@@ -1051,7 +1192,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       );
     }, 150);
     return () => window.clearInterval(id);
-  }, [phase]);
+  }, [phase, activeHidingSpot, disguise]);
 
   // Proximity heartbeat & screen-edge pulse for human Hider
   useEffect(() => {
@@ -1069,7 +1210,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       }
       let minDist = Infinity;
       for (const s of seekers) {
-        minDist = Math.min(minDist, Math.hypot(s.x - human.x, s.z - human.z));
+        minDist = Math.min(minDist, townDistance(s, human));
       }
       if (minDist < 14) {
         const strength = 1 - minDist / 14;
@@ -1152,15 +1293,20 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         {isMobile && maxDpr > 1 && (phase === 'HIDING' || phase === 'SEEKING') && (
           <PerformanceMonitor onDecline={() => setMaxDpr(1)} />
         )}
-        <SmallTownMap />
-        <Suspense fallback={null}>
-          <Animals peopleRef={participantsRef} />
-        </Suspense>
+        {/* Not drawn while the player is inside a house */}
+        <group visible={room === null}>
+          <SmallTownMap />
+          <Suspense fallback={null}>
+            <Animals peopleRef={participantsRef} />
+          </Suspense>
+          <Townspeople townRef={townRef} playersRef={participantsRef} />
+        </group>
         <OfflineScene
           key={round}
           difficulty={difficulty}
           noiseRef={noiseRef}
           powersRef={powersRef}
+          townRef={townRef}
           revealHiders={activePowers.some((p) => p.kind === 'reveal')}
           onPowerTaken={handlePowerTaken}
           onHiderBolt={handleHiderBolt}
@@ -1176,12 +1322,15 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           disguise={disguise}
           skin={getSkin(progress.skin)}
           activeHidingSpot={activeHidingSpot}
+          room={room}
+          teleportRef={teleportRef}
           touchInputRef={touchInputRef}
           onBotTag={tagParticipant}
           onNearSpotChange={setNearSpot}
         />
       </Canvas>
       <Loader />
+      {doorUses > 0 && <div key={doorUses} className="door-fade" aria-hidden="true" />}
 
       <div className="game-hud-top">
         <button type="button" className="hud-back-btn" onClick={onBack}>
@@ -1393,6 +1542,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               ))}
             </div>
           )}
+          {blendingIn && (
+            <div className="power-pill" style={{ borderColor: '#4ade80', color: '#4ade80' }}>
+              Blending in
+            </div>
+          )}
           {rescue ? (
             <div className="rescue-bar">
               {rescue.text}
@@ -1446,7 +1600,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
             maxWidth: '92vw',
           }}
         >
-          {!humanIsSeeker && (activeHidingSpot || nearSpot) && (
+          {(activeHidingSpot || nearSpot) && (
             <button type="button" className="hide-spot-btn" {...press(toggleHidingSpot)}>
               {activeHidingSpot
                 ? `Exit ${activeHidingSpot.label}`
@@ -1454,6 +1608,10 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
                 ? `Enter ${nearSpot.label}`
                 : nearSpot?.kind === 'house'
                 ? `Open Door → ${nearSpot.label}`
+                : nearSpot?.kind === 'exit'
+                ? 'Go Outside'
+                : nearSpot?.kind === 'furniture'
+                ? `${humanIsSeeker ? 'Search' : 'Hide:'} ${nearSpot.label}`
                 : nearSpot?.kind === 'maadi'
                 ? `Go Up → ${nearSpot.label}`
                 : `Climb ${nearSpot?.label}`}

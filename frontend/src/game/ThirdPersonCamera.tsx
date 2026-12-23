@@ -19,6 +19,8 @@ const LANDSCAPE_VIEW = { distance: 7.5, fov: 55, lookHeight: 2 };
 const MIN_PITCH = 0.08;
 const MAX_PITCH = 1.15;
 const MIN_CAMERA_Y = 0.45;
+/** Farther than this in one frame means a door was used: cut instead of flying there */
+const CUT_DISTANCE = 150;
 
 export function ThirdPersonCamera({
   playerStateRef,
@@ -128,6 +130,11 @@ export function ThirdPersonCamera({
     const desiredX = position.x + Math.sin(yaw) * horizontalDist;
     const desiredY = Math.max(MIN_CAMERA_Y, position.y + lookHeight + verticalOffset);
     const desiredZ = position.z + Math.cos(yaw) * horizontalDist;
+
+    if (Math.abs(desiredX - currentPosRef.current.x) > CUT_DISTANCE) {
+      currentPosRef.current.set(desiredX, desiredY, desiredZ);
+      currentLookRef.current.set(position.x, position.y + lookHeight, position.z);
+    }
 
     const smooth = 1 - Math.exp(-dt * 10);
     currentPosRef.current.x += (desiredX - currentPosRef.current.x) * smooth;

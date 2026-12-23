@@ -152,6 +152,8 @@ function MixamoCharacter({
   useFrame((_state, delta) => {
     const mixer = mixerRef.current;
     if (!mixer) return;
+    // The caller hides its own group when this character is out or far away
+    if (clonedScene.parent?.parent?.visible === false) return;
     mixer.update(Math.min(delta, 0.05));
 
     const desired = animStateRef.current;

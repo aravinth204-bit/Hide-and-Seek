@@ -3,6 +3,7 @@ import { POWERS, type PowerState } from '../offline/powerUps';
 import { BOT_NAMES, type OfflineParticipant } from '../offline/offlineTypes';
 import { canBeFreed } from '../offline/freezeTag';
 import { INTERACTIVE_HIDING_SPOTS } from './hidingSpots';
+import { townPosition } from './rooms';
 import { MAP_HALF_SIZE, SMALL_TOWN_COLLIDERS, TREES } from './smallTownData';
 
 interface MiniMapProps {
@@ -31,17 +32,20 @@ export const MiniMap = memo(function MiniMap({
     const update = () => {
       const me = participantsRef.current.find((p) => p.isHuman);
       if (me) {
+        const { x, z } = townPosition(me);
         const heading = 180 - (me.rotation * 180) / Math.PI;
         meRef.current?.setAttribute(
           'transform',
-          `translate(${me.x.toFixed(1)} ${me.z.toFixed(1)}) rotate(${heading.toFixed(0)})`
+          `translate(${x.toFixed(1)} ${z.toFixed(1)}) rotate(${heading.toFixed(0)})`
         );
       }
       const seekers = participantsRef.current.filter((p) => p.role === 'seeker' && !p.isHuman);
       Array.from(seekersRef.current?.children ?? []).forEach((dot, i) => {
         const s = seekers[i];
         dot.setAttribute('visibility', s ? 'visible' : 'hidden');
-        if (s) dot.setAttribute('transform', `translate(${s.x.toFixed(1)} ${s.z.toFixed(1)})`);
+        if (!s) return;
+        const { x, z } = townPosition(s);
+        dot.setAttribute('transform', `translate(${x.toFixed(1)} ${z.toFixed(1)})`);
       });
       Array.from(iceRef.current?.children ?? []).forEach((dot, i) => {
         const p = participantsRef.current[i];
