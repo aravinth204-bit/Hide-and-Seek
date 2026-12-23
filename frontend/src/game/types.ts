@@ -1,4 +1,16 @@
-export type CharacterAnimState = 'idle' | 'walk' | 'run' | 'jump';
+export type CharacterAnimState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'jump'
+  | 'climb'
+  | 'climbDown'
+  | 'crouch'
+  | 'talk'
+  | 'talk2'
+  | 'victory'
+  | 'yell'
+  | 'sad';
 
 export interface ObstacleBox {
   id: string;

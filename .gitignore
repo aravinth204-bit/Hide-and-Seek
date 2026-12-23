@@ -36,3 +36,6 @@ frontend/public/models/chicken_-_stylized_3d_model.glb
 frontend/public/models/dog.glb
 frontend/public/models/low_poly_realistic_rat_3d_model_free.glb
 frontend/public/models/realistic_common_quail_bird_3d_model_free.glb
+
+# Original Mixamo downloads; the game uses frontend/public/models/animations.glb
+/animation-sources/

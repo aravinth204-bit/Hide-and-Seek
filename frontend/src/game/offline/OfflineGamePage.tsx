@@ -83,7 +83,8 @@ import {
 import { loadProgress, saveProgress, type Progress } from './progress';
 import { PlayerController, type Teleport } from '../PlayerController';
 import { ThirdPersonCamera } from '../ThirdPersonCamera';
-import { CharacterModel } from '../CharacterModel';
+import { CharacterModel, IDLES } from '../CharacterModel';
+import { climbPose, climbUp, isAtTop, stepClimb, type Climb, type Pose } from '../climb';
 import { getSkin, type Skin } from '../skins';
 import { MobileControls } from '../../components/MobileControls';
 import { press } from '../../components/press';
@@ -153,7 +154,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
   return (
     <group ref={groupRef}>
       <group ref={bodyRef}>
-        <CharacterModel animStateRef={animStateRef} />
+        <CharacterModel animStateRef={animStateRef} idle={IDLES[index % IDLES.length]} />
       </group>
       {showLabel && <Html
         position={[0, 2.25, 0]}
@@ -284,10 +285,19 @@ const LIGHTING_PRESETS: Record<
 
 const INDOOR_DARK = '#1c1412';
 
+type Winner = 'SEEKER' | 'HIDERS' | '';
+
+/** How a player takes the end of the round */
+const reactionTo = (winner: Winner, role: OfflineRole): CharacterAnimState => {
+  if ((winner === 'SEEKER') === (role === 'seeker')) return 'victory';
+  return role === 'seeker' ? 'yell' : 'sad';
+};
+
 interface OfflineSceneProps {
   participantsRef: React.MutableRefObject<OfflineParticipant[]>;
   participantsSnapshot: OfflineParticipant[];
   phase: OfflinePhase;
+  winner: Winner;
   difficulty: Difficulty;
   mode: GameMode;
   onRescue: (event: RescueEvent) => void;
@@ -319,6 +329,7 @@ function OfflineScene({
   participantsRef,
   participantsSnapshot,
   phase,
+  winner,
   difficulty,
   mode,
   onRescue,
@@ -361,6 +372,8 @@ function OfflineScene({
     participantsSnapshot.map((_, i) => createBrain(i * 7))
   );
   const speedScaleRef = useRef(1);
+  const climbRef = useRef<Climb | null>(null);
+  const poseRef = useRef<Pose | null>(null);
   const spectatePointRef = useRef({ x: 0, y: 0, z: 0 });
   const lastNearSpotIdRef = useRef<string | null>(null);
 
@@ -371,6 +384,25 @@ function OfflineScene({
     // Sync human position into participants array for bot AI
     const human = list.find((p) => p.isHuman);
     if (human) {
+      // Up a tree or roof when the player picks it, back down when they leave it
+      const { x, z } = playerStateRef.current.position;
+      const spot =
+        activeHidingSpot?.kind === 'tree' || activeHidingSpot?.kind === 'maadi'
+          ? activeHidingSpot
+          : null;
+      if (humanIsOut) climbRef.current = null;
+      else if (spot && climbRef.current?.top !== spot.hidePos) {
+        const foot = { x: spot.interactX, z: spot.interactZ };
+        climbRef.current = climbUp({ x, z }, spot.hidePos, spot.kind === 'maadi' ? foot : undefined);
+      }
+      const climb = climbRef.current;
+      if (climb) {
+        climb.up = spot !== null;
+        const isDone = stepClimb(climb, dt);
+        if (isDone && !climb.up) climbRef.current = null;
+      }
+      poseRef.current = climbRef.current && climbPose(climbRef.current);
+
       human.x = playerStateRef.current.position.x;
       human.y = playerStateRef.current.position.y;
       human.z = playerStateRef.current.position.z;
@@ -433,7 +465,8 @@ function OfflineScene({
             .map((p) => {
               const { room, furniture } = p;
               // Up a tree or on a roof: found from the ground below
-              if (p.isHuman && activeHidingSpot && room === null) {
+              const isClimbing = climbRef.current !== null && !isAtTop(climbRef.current);
+              if (p.isHuman && activeHidingSpot && room === null && !isClimbing) {
                 return {
                   id: p.id,
                   room,
@@ -465,6 +498,10 @@ function OfflineScene({
 
     list.forEach((bot, i) => {
       if (bot.isHuman || bot.isOut) return;
+      if (phase === 'FINISHED') {
+        if (bot.y === 0) bot.animState = reactionTo(winner, bot.role);
+        return;
+      }
       const brain = brainsRef.current[i];
 
       if (bot.role === 'seeker') {
@@ -588,6 +625,14 @@ function OfflineScene({
           overridePosition={
             frozenAt ? [frozenAt.x, 0, frozenAt.z] : activeHidingSpot ? activeHidingSpot.hidePos : null
           }
+          poseRef={poseRef}
+          restAnim={
+            phase === 'FINISHED' && me && !humanIsOut
+              ? reactionTo(winner, me.role)
+              : activeHidingSpot && !frozenAt
+              ? 'crouch'
+              : 'idle'
+          }
           skin={skin}
           touchInputRef={touchInputRef}
         >
@@ -619,7 +664,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [phase, setPhase] = useState<OfflinePhase>('SETUP');
   const [timeLeft, setTimeLeft] = useState(HIDING_DURATION_SECONDS);
   const [participants, setParticipants] = useState<OfflineParticipant[]>([]);
-  const [winner, setWinner] = useState<'SEEKER' | 'HIDERS' | ''>('');
+  const [winner, setWinner] = useState<Winner>('');
   const [winReason, setWinReason] = useState('');
   const [lastEvent, setLastEvent] = useState('');
   const [nextSeekerId, setNextSeekerId] = useState<string | null>(null);
@@ -1315,6 +1360,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           participantsRef={participantsRef}
           participantsSnapshot={participants}
           phase={phase}
+          winner={winner}
           timeOfDay={timeOfDay}
           humanIsSeeker={Boolean(humanIsSeeker)}
           humanCanMove={humanCanMove}

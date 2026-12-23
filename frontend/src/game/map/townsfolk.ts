@@ -36,6 +36,9 @@ const LINKS = [
 const WALK_SPEED = 1.7;
 const PERSONAL_SPACE = 1.1;
 const MAX_WAIT_SECONDS = 1.5;
+const CHAT_DISTANCE = 2.4;
+const CHAT_SECONDS = 8;
+const CHAT_REST_SECONDS = 25;
 /** A hider walking this close to someone passes for a townsperson */
 const BLEND_DISTANCE = 3;
 
@@ -46,6 +49,11 @@ export interface Townsperson extends Point {
   to: number;
   /** Seconds spent waiting for someone in the way */
   waited: number;
+  /** Who this person stopped to talk to, and for how much longer */
+  chatWith: Townsperson | null;
+  chatFor: number;
+  /** Seconds until in the mood for another chat */
+  chatRest: number;
 }
 
 export function createTownsperson(index: number): Townsperson {
@@ -60,11 +68,44 @@ export function createTownsperson(index: number): Townsperson {
     from,
     to,
     waited: 0,
+    chatWith: null,
+    chatFor: 0,
+    chatRest: 3,
   };
 }
 
-/** One frame of strolling along the pavements, pausing briefly when someone is in the way */
-export function stepTownsperson(p: Townsperson, others: Point[], dt: number) {
+function turnTowards(p: Townsperson, dx: number, dz: number, dt: number) {
+  const turn = Math.atan2(dx, dz) - p.yaw;
+  p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 6);
+}
+
+/**
+ * One frame of strolling along the pavements: stops for a chat when two of them meet,
+ * and briefly when someone is in the way
+ */
+export function stepTownsperson(p: Townsperson, town: Townsperson[], others: Point[], dt: number) {
+  if (p.chatWith) {
+    p.isWalking = false;
+    turnTowards(p, p.chatWith.x - p.x, p.chatWith.z - p.z, dt);
+    p.chatFor -= dt;
+    if (p.chatFor <= 0) p.chatWith = null;
+    return;
+  }
+  p.chatRest -= dt;
+  const friend = town.find(
+    (o) =>
+      o !== p &&
+      !o.chatWith &&
+      Math.max(o.chatRest, p.chatRest) <= 0 &&
+      Math.hypot(o.x - p.x, o.z - p.z) < CHAT_DISTANCE
+  );
+  if (friend) {
+    const chat = { chatFor: CHAT_SECONDS, chatRest: CHAT_REST_SECONDS };
+    Object.assign(p, chat, { chatWith: friend });
+    Object.assign(friend, chat, { chatWith: p });
+    return;
+  }
+
   const dx = NODES[p.to].x - p.x;
   const dz = NODES[p.to].z - p.z;
   const distance = Math.hypot(dx, dz);
@@ -76,7 +117,7 @@ export function stepTownsperson(p: Townsperson, others: Point[], dt: number) {
     return;
   }
 
-  const isBlocked = others.some((o) => {
+  const isBlocked = [...town, ...others].some((o) => {
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     return o !== p && Math.hypot(ox, oz) < PERSONAL_SPACE && ox * dx + oz * dz > 0;
@@ -92,8 +133,7 @@ export function stepTownsperson(p: Townsperson, others: Point[], dt: number) {
   p.x += (dx / distance) * step;
   p.z += (dz / distance) * step;
   p.isWalking = true;
-  const turn = Math.atan2(dx, dz) - p.yaw;
-  p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 6);
+  turnTowards(p, dx, dz, dt);
 }
 
 /** Seekers overlook a hider who strolls or stands next to a townsperson; running gives them away */

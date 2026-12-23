@@ -15,12 +15,29 @@ import type { CharacterAnimState } from './types';
 import { CLASSIC_SKIN, skinMaterial, type Skin } from './skins';
 
 const CHARACTER_URL = '/models/character.glb';
-const ANIM_STATES: CharacterAnimState[] = ['idle', 'walk', 'run', 'jump'];
+/** Only the skeleton and clips named after the other states and idles; no mesh */
+const ANIMATIONS_URL = '/models/animations.glb';
+/** Clips to stand around with: one for each of the ten players */
+export const IDLES = [
+  'idle',
+  'happy',
+  'looking',
+  'ninja',
+  'bored',
+  'pointing',
+  'watching',
+  'taunt',
+  'breathing',
+  'sad',
+];
+const FADE_SECONDS = 0.18;
 const TARGET_HEIGHT = 1.65;
 
 interface CharacterModelProps {
   animStateRef: React.MutableRefObject<CharacterAnimState>;
   skin?: Skin;
+  /** One of IDLES */
+  idle?: string;
   onLoaded?: () => void;
 }
 
@@ -87,17 +104,19 @@ function FallbackCharacter({
 function MixamoCharacter({
   animStateRef,
   skin = CLASSIC_SKIN,
+  idle = IDLES[0],
   onLoaded,
 }: CharacterModelProps) {
   const { scene, animations } = useGLTF(CHARACTER_URL);
+  const { animations: extraAnimations } = useGLTF(ANIMATIONS_URL);
 
   useEffect(() => {
     onLoaded?.();
   }, [scene, onLoaded]);
 
   const mixerRef = useRef<AnimationMixer | null>(null);
-  const actionsRef = useRef<Partial<Record<CharacterAnimState, AnimationAction>>>({});
-  const currentAnimRef = useRef<CharacterAnimState>('idle');
+  const actionRef = useRef<AnimationAction | null>(null);
+  const currentAnimRef = useRef<CharacterAnimState | null>(null);
 
   const { clonedScene, scale, offsetY } = useMemo(() => {
     const clone = cloneSkinned(scene) as Group;
@@ -129,43 +148,39 @@ function MixamoCharacter({
   useEffect(() => {
     const mixer = new AnimationMixer(clonedScene);
     mixerRef.current = mixer;
-
-    const actions: Partial<Record<CharacterAnimState, AnimationAction>> = {};
-    for (const state of ANIM_STATES) {
-      const clip = animations.find((a) => a.name === state);
-      if (clip) actions[state] = mixer.clipAction(clip);
-    }
-
-    actionsRef.current = actions;
-    if (actions.idle) {
-      actions.idle.reset().play();
-      currentAnimRef.current = 'idle';
-    }
+    actionRef.current = null;
+    currentAnimRef.current = null;
 
     return () => {
       mixer.stopAllAction();
       mixer.uncacheRoot(clonedScene);
       mixerRef.current = null;
     };
-  }, [clonedScene, animations]);
+  }, [clonedScene]);
 
   useFrame((_state, delta) => {
     const mixer = mixerRef.current;
     if (!mixer) return;
     // The caller hides its own group when this character is out or far away
     if (clonedScene.parent?.parent?.visible === false) return;
-    mixer.update(Math.min(delta, 0.05));
 
     const desired = animStateRef.current;
     if (desired !== currentAnimRef.current) {
-      const prevAction = actionsRef.current[currentAnimRef.current];
-      const nextAction = actionsRef.current[desired];
-      if (nextAction) {
-        nextAction.reset().fadeIn(0.18).play();
-        if (prevAction) prevAction.fadeOut(0.18);
-        currentAnimRef.current = desired;
+      currentAnimRef.current = desired;
+      const name = desired === 'idle' ? idle : desired;
+      const clip = [...animations, ...extraAnimations].find((a) => a.name === name);
+      if (clip) {
+        const previous = actionRef.current;
+        const next = mixer.clipAction(clip).reset();
+        if (previous && previous !== next) {
+          next.fadeIn(FADE_SECONDS);
+          previous.fadeOut(FADE_SECONDS);
+        }
+        next.play();
+        actionRef.current = next;
       }
     }
+    mixer.update(Math.min(delta, 0.05));
   });
 
   return (
@@ -178,6 +193,7 @@ function MixamoCharacter({
 export function CharacterModel({
   animStateRef,
   skin = CLASSIC_SKIN,
+  idle,
   onLoaded,
 }: CharacterModelProps) {
   const fallback = (
@@ -190,6 +206,7 @@ export function CharacterModel({
         <MixamoCharacter
           animStateRef={animStateRef}
           skin={skin}
+          idle={idle}
           onLoaded={onLoaded}
         />
       </Suspense>
@@ -198,3 +215,4 @@ export function CharacterModel({
 }
 
 useGLTF.preload(CHARACTER_URL);
+useGLTF.preload(ANIMATIONS_URL);

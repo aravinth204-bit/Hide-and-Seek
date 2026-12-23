@@ -75,7 +75,7 @@ export function stepRescues(
       });
       if (nearest >= 0) {
         brains[nearest].rescueId = friend.id;
-        list[nearest].y = 0; // out of the tree or well
+        list[nearest].y = Math.max(0, list[nearest].y); // out of the well
         leaveRoom(list[nearest]);
       }
     }
@@ -96,6 +96,7 @@ export function stepRescues(
     if (friend.thaw < 1) continue;
 
     Object.assign(friend, { isOut: false, frozenAt: null, thaw: 0, safeFor: SAFE_SECONDS });
+    brains[list.indexOf(friend)].climb = null; // in case it was caught halfway up a tree
     for (const b of brains) if (b.rescueId === friend.id) b.rescueId = null;
     if (!friend.isHuman && seekers.length > 0) {
       // The seeker knows the old spot

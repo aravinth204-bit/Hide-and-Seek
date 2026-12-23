@@ -1,3 +1,4 @@
+import { CLIMB_HEIGHT, climbDown, climbPose, climbUp, stepClimb, type Climb } from '../climb';
 import { clampToBounds, resolveHorizontalCollisions } from '../map/collision';
 import { canSee, findPath, isPathClear, type Point } from '../map/navigation';
 import { ROOMS, houseAt } from '../map/rooms';
@@ -38,6 +39,8 @@ export interface BotBrain {
   guard: Point | null;
   /** Seekers: set while inside a house */
   visit: HouseVisit | null;
+  /** Hiders: set while going up or down a tree */
+  climb: Climb | null;
 }
 
 export const createBrain = (patrolIndex: number): BotBrain => ({
@@ -53,6 +56,7 @@ export const createBrain = (patrolIndex: number): BotBrain => ({
   rescueId: null,
   guard: null,
   visit: null,
+  climb: null,
 });
 
 /** Walks one step toward the goal around obstacles. Returns false once it can get no closer. */
@@ -254,6 +258,17 @@ export function stepHider(
   dt: number
 ): boolean {
   if (bot.room !== null) return false; // sitting tight in the furniture
+  if (brain.climb) {
+    const isDone = stepClimb(brain.climb, dt);
+    Object.assign(bot, climbPose(brain.climb));
+    if (isDone) brain.climb = null;
+    return false;
+  }
+  const [spotX, , spotZ] = HIDING_SPOTS[bot.targetSpotIndex % HIDING_SPOTS.length];
+  if (bot.y > CLIMB_HEIGHT && (friend || bot.x !== spotX || bot.z !== spotZ)) {
+    brain.climb = climbDown(bot, friend ?? { x: spotX, z: spotZ });
+    return false;
+  }
   let bolted = false;
 
   if (friend) {
@@ -291,7 +306,8 @@ export function stepHider(
         brain.path = [];
         brain.pathGoal = null;
         bot.targetSpotIndex = next;
-        bot.y = 0; // out of the tree or well
+        if (bot.y > CLIMB_HEIGHT) return true; // climbs down first
+        bot.y = 0; // out of the well
         [x, y, z] = HIDING_SPOTS[next];
         bolted = true;
       }
@@ -307,11 +323,15 @@ export function stepHider(
       hideInRoom(bot, room, everyone);
       return bolted;
     }
+    if (y > CLIMB_HEIGHT && !(bot.x === x && bot.z === z)) {
+      brain.climb = climbUp(bot, [x, y, z]);
+      return bolted;
+    }
     // Tuck cleanly into the hiding spot (up in tree / inside kenaru / behind cover)
     bot.x = x;
     bot.y = y;
     bot.z = z;
-    bot.animState = 'idle';
+    bot.animState = y === 0 ? 'idle' : 'crouch';
   }
   return bolted;
 }

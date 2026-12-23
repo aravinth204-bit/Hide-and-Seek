@@ -31,12 +31,13 @@ function Walker({ index, townRef, playersRef }: TownspeopleProps & { index: numb
     const group = groupRef.current;
     const me = townRef.current[index];
     if (!group || !me) return;
-    stepTownsperson(me, [...townRef.current, ...playersRef.current], Math.min(delta, 0.05));
+    stepTownsperson(me, townRef.current, playersRef.current, Math.min(delta, 0.05));
     group.visible =
       Math.hypot(camera.position.x - me.x, camera.position.z - me.z) < VISIBLE_DISTANCE;
     group.position.set(me.x, 0, me.z);
     group.rotation.y = me.yaw;
-    animStateRef.current = me.isWalking ? 'walk' : 'idle';
+    const talk = index % 2 === 0 ? 'talk' : 'talk2';
+    animStateRef.current = me.isWalking ? 'walk' : me.chatWith ? talk : 'idle';
   });
 
   return (

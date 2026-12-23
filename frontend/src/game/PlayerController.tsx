@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group } from 'three';
 import { CharacterModel } from './CharacterModel';
+import type { Pose } from './climb';
 import type { Skin } from './skins';
 import {
   TEST_OBSTACLES,
@@ -32,6 +33,10 @@ interface PlayerControllerProps {
   /** Multiplies walk and run speed (power-up) */
   speedScaleRef?: React.MutableRefObject<number>;
   overridePosition?: [number, number, number] | null;
+  /** While set, moves the player instead of the controls (climbing) */
+  poseRef?: React.MutableRefObject<Pose | null>;
+  /** What the player does when standing still, or held at `overridePosition` */
+  restAnim?: CharacterAnimState;
   /** Set to move the player there at once (through a door); cleared when done */
   teleportRef?: React.MutableRefObject<Teleport | null>;
   skin?: Skin;
@@ -74,6 +79,8 @@ export function PlayerController({
   canMove = true,
   speedScaleRef,
   overridePosition = null,
+  poseRef,
+  restAnim = 'idle',
   teleportRef,
   skin,
   children,
@@ -133,19 +140,25 @@ export function PlayerController({
       }
     }
 
-    // Locked inside a tree or kenaru (well) hiding spot
-    if (overridePosition) {
-      const [ox, oy, oz] = overridePosition;
+    // Locked inside a hiding spot, or on the way up or down a tree
+    const pose = poseRef?.current;
+    if (pose || overridePosition) {
+      const [ox, oy, oz] = pose ? [pose.x, pose.y, pose.z] : overridePosition!;
+      if (pose) {
+        yawRef.current = pose.rotation;
+        group.rotation.y = pose.rotation;
+      }
       group.position.set(ox, oy, oz);
       velocityRef.current.x = 0;
       velocityRef.current.y = 0;
       velocityRef.current.z = 0;
       isGroundedRef.current = true;
-      animStateRef.current = 'idle';
+      animStateRef.current = pose ? pose.animState : restAnim;
       playerStateRef.current.position.x = ox;
       playerStateRef.current.position.y = oy;
       playerStateRef.current.position.z = oz;
-      playerStateRef.current.animState = 'idle';
+      playerStateRef.current.yaw = yawRef.current;
+      playerStateRef.current.animState = animStateRef.current;
       return;
     }
 
@@ -246,7 +259,7 @@ export function PlayerController({
     } else if (horizSpeed > 0.35) {
       animStateRef.current = 'walk';
     } else {
-      animStateRef.current = 'idle';
+      animStateRef.current = restAnim;
     }
 
     // Sync ref for camera

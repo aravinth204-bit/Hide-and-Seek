@@ -8,6 +8,7 @@ const FILES = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/models/character.glb',
+  '/models/animations.glb',
   '/models/old_indian_village_house.glb',
   '/models/house_driveway.glb',
   '/models/old_village_house.glb',
