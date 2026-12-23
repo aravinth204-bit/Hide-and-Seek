@@ -3,6 +3,7 @@ import { canSee, findPath, isPathClear, type Point } from '../map/navigation';
 import { PLAYER_ARENA_LIMIT, SMALL_TOWN_COLLIDERS } from '../map/smallTownData';
 import {
   CONCEALED_VISION,
+  HIDING_SPOTS,
   PATROL_WAYPOINTS,
   TAG_DISTANCE,
   type DIFFICULTIES,
@@ -24,6 +25,9 @@ export interface BotBrain {
   suspect: Point | null;
   /** Where a whistle came from: goes there first, ignoring anyone out of arm's reach */
   heard: Point | null;
+  /** Hiders: times it already ran, and seconds since it noticed a seeker */
+  fleesUsed: number;
+  noticedFor: number;
 }
 
 export const createBrain = (patrolIndex: number): BotBrain => ({
@@ -34,6 +38,8 @@ export const createBrain = (patrolIndex: number): BotBrain => ({
   targetId: null,
   suspect: null,
   heard: null,
+  fleesUsed: 0,
+  noticedFor: 0,
 });
 
 /** Walks one step toward the goal around obstacles. Returns false once it can get no closer. */
@@ -164,4 +170,72 @@ export function stepSeeker(
   const arrived = Math.hypot(x - bot.x, z - bot.z) < 2.2;
   if (arrived || !stepBot(bot, brain, { x, z }, level.patrolSpeed, dt)) brain.patrolIndex++;
   return null;
+}
+
+const HIDE_REACHED = 2.2;
+/** Time a hider takes to react: enough for a fast seeker to win the ambush */
+const REACTION_SECONDS = 0.45;
+
+/** A free spot well away from the seeker that does not mean running past it */
+function pickEscapeSpot(bot: OfflineParticipant, seeker: Point, taken: number[]): number | null {
+  const awayX = bot.x - seeker.x;
+  const awayZ = bot.z - seeker.z;
+  const options = HIDING_SPOTS.map(([x, , z], index) => ({
+    index,
+    run: Math.hypot(x - bot.x, z - bot.z),
+    fromSeeker: Math.hypot(x - seeker.x, z - seeker.z),
+    away: (x - bot.x) * awayX + (z - bot.z) * awayZ > 0,
+  }))
+    .filter((o) => !taken.includes(o.index) && o.run > 8 && o.fromSeeker > 14)
+    .sort((a, b) => Number(b.away) - Number(a.away) || a.run - b.run)
+    .slice(0, 4);
+  return options.length > 0 ? options[Math.floor(Math.random() * options.length)].index : null;
+}
+
+/**
+ * One frame of a hider bot: walk to its spot and tuck in, or bolt to a new one when a seeker
+ * it can see gets close. Returns true on the frame it starts running.
+ */
+export function stepHider(
+  bot: OfflineParticipant,
+  brain: BotBrain,
+  seekers: OfflineParticipant[],
+  takenSpots: number[],
+  level: (typeof DIFFICULTIES)[Difficulty],
+  dt: number
+): boolean {
+  let bolted = false;
+  let [x, y, z] = HIDING_SPOTS[bot.targetSpotIndex % HIDING_SPOTS.length];
+  const isTucked = bot.x === x && bot.z === z;
+
+  if (isTucked && brain.fleesUsed < level.flees) {
+    const threat = seekers.find(
+      (s) => Math.hypot(s.x - bot.x, s.z - bot.z) < level.fleeRange && canSee(bot, s)
+    );
+    brain.noticedFor = threat ? brain.noticedFor + dt : 0;
+    if (threat && brain.noticedFor >= REACTION_SECONDS) {
+      const next = pickEscapeSpot(bot, threat, takenSpots);
+      if (next !== null) {
+        brain.noticedFor = 0;
+        brain.fleesUsed++;
+        brain.path = [];
+        brain.pathGoal = null;
+        bot.targetSpotIndex = next;
+        bot.y = 0; // out of the tree or well
+        [x, y, z] = HIDING_SPOTS[next];
+        bolted = true;
+      }
+    }
+  }
+
+  if (Math.hypot(x - bot.x, z - bot.z) < HIDE_REACHED) {
+    // Tuck cleanly into the hiding spot (up in tree / inside kenaru / behind cover)
+    bot.x = x;
+    bot.y = y;
+    bot.z = z;
+    bot.animState = 'idle';
+  } else {
+    stepBot(bot, brain, { x, z }, seekers.length > 0 ? level.fleeSpeed : 6.8, dt);
+  }
+  return bolted;
 }

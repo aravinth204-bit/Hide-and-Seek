@@ -9,9 +9,9 @@
 
 .game-hud-top {
   position: absolute;
-  top: 16px;
-  left: 16px;
-  right: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -261,7 +261,7 @@
 /* Match HUD */
 .match-banner {
   position: absolute;
-  top: 60px;
+  top: calc(60px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
@@ -467,7 +467,7 @@
 
 .virtual-joystick {
   position: absolute;
-  left: 24px;
+  left: calc(24px + env(safe-area-inset-left, 0px));
   bottom: 24px;
   width: 116px;
   height: 116px;
@@ -493,7 +493,7 @@
 
 .mobile-actions {
   position: absolute;
-  right: 20px;
+  right: calc(20px + env(safe-area-inset-right, 0px));
   bottom: 24px;
   display: flex;
   flex-direction: column;
@@ -563,7 +563,7 @@
   }
 
   .match-banner {
-    top: 54px;
+    top: calc(54px + env(safe-area-inset-top, 0px));
     width: 92vw;
   }
 }
@@ -571,9 +571,9 @@
 /* Mobile-first polish for Offline Bot Mode */
 @media (max-width: 768px) {
   .game-hud-top {
-    top: 10px;
-    left: 10px;
-    right: 10px;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
     gap: 6px;
   }
 
@@ -588,7 +588,7 @@
   }
 
   .virtual-joystick {
-    left: 16px;
+    left: calc(16px + env(safe-area-inset-left, 0px));
     bottom: 18px;
     width: 104px;
     height: 104px;
@@ -600,7 +600,7 @@
   }
 
   .mobile-actions {
-    right: 14px;
+    right: calc(14px + env(safe-area-inset-right, 0px));
     bottom: 18px;
     gap: 10px;
   }
@@ -625,14 +625,14 @@
 @media (max-width: 768px) {
   .virtual-joystick {
     bottom: calc(28px + env(safe-area-inset-bottom, 0px));
-    left: 14px;
+    left: calc(14px + env(safe-area-inset-left, 0px));
     width: 96px;
     height: 96px;
   }
 
   .mobile-actions {
     bottom: calc(28px + env(safe-area-inset-bottom, 0px));
-    right: 12px;
+    right: calc(12px + env(safe-area-inset-right, 0px));
     gap: 8px;
   }
 }
@@ -676,8 +676,8 @@
 
 .mini-map {
   position: absolute;
-  top: 68px;
-  left: 16px;
+  top: calc(68px + env(safe-area-inset-top, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
   width: 130px;
   height: 130px;
   border-radius: 12px;
@@ -689,8 +689,8 @@
 
 @media (max-width: 768px) {
   .mini-map {
-    top: 124px;
-    left: 10px;
+    top: calc(124px + env(safe-area-inset-top, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
     width: 92px;
     height: 92px;
   }
@@ -698,7 +698,7 @@
 
 @media (max-height: 500px) {
   .mini-map {
-    top: 58px;
+    top: calc(58px + env(safe-area-inset-top, 0px));
     width: 96px;
     height: 96px;
   }

@@ -49,6 +49,10 @@ export const DIFFICULTIES: Record<
     vision: number;
     patrolSpeed: number;
     chaseSpeed: number;
+    /** Hider bots: bolt when a visible seeker is this close, at most `flees` times each */
+    fleeRange: number;
+    fleeSpeed: number;
+    flees: number;
     /** When you are the seeker */
     seekSeconds: number;
     radarLastSeconds: number;
@@ -62,6 +66,9 @@ export const DIFFICULTIES: Record<
     vision: 12,
     patrolSpeed: 4.8,
     chaseSpeed: 5.2,
+    fleeRange: 6,
+    fleeSpeed: 4.2,
+    flees: 1,
     seekSeconds: 240,
     radarLastSeconds: 240,
     showHiderNames: true,
@@ -73,6 +80,9 @@ export const DIFFICULTIES: Record<
     vision: 18,
     patrolSpeed: 5.6,
     chaseSpeed: 6.1,
+    fleeRange: 7.5,
+    fleeSpeed: 5.2,
+    flees: 2,
     seekSeconds: 180,
     radarLastSeconds: 90,
     showHiderNames: false,
@@ -84,6 +94,9 @@ export const DIFFICULTIES: Record<
     vision: 26,
     patrolSpeed: 6.4,
     chaseSpeed: 7.4,
+    fleeRange: 9,
+    fleeSpeed: 6.2,
+    flees: 3,
     seekSeconds: 150,
     radarLastSeconds: 45,
     showHiderNames: false,

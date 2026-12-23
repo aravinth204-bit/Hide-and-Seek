@@ -8,6 +8,7 @@ import {
   Shirt,
   Users,
 } from 'lucide-react';
+import { InstallButton } from '../components/InstallButton';
 import { SkinShop } from '../components/SkinShop';
 import { loadProgress, saveProgress } from '../game/offline/progress';
 import { StatusIndicator } from '../components/StatusIndicator';
@@ -35,7 +36,7 @@ export function HomeScreen({
 
   return (
     <div className="home-shell" style={{ justifyContent: 'center', minHeight: '100dvh' }}>
-      <header className="top-bar" style={{ position: 'absolute', top: 16, left: 18, right: 18, marginBottom: 0 }}>
+      <header className="top-bar" style={{ position: 'absolute', top: 'calc(16px + env(safe-area-inset-top, 0px))', left: 18, right: 18, marginBottom: 0 }}>
         <div className="top-bar-left">
           <div className="brand-mark">
             <span className="brand-icon" aria-hidden="true">
@@ -125,6 +126,7 @@ export function HomeScreen({
               Settings
             </button>
           </div>
+          <InstallButton />
         </div>
       </main>
 

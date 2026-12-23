@@ -46,7 +46,7 @@ import {
 } from '../map/hidingSpots';
 import type { Point } from '../map/navigation';
 import { vibrate } from '../haptics';
-import { createBrain, stepBot, stepSeeker, type BotBrain, type SeekTarget } from './botAI';
+import { createBrain, stepHider, stepSeeker, type BotBrain, type SeekTarget } from './botAI';
 import { PowerUpPickups } from './PowerUpPickups';
 import {
   POWERS,
@@ -252,6 +252,8 @@ interface OfflineSceneProps {
   /** Hiders' names are showing (reveal power) */
   revealHiders: boolean;
   onPowerTaken: (kind: PowerKind) => void;
+  /** A hider bot spotted the human seeker and ran */
+  onHiderBolt: () => void;
   timeOfDay: TimeOfDay;
   humanIsSeeker: boolean;
   humanCanMove: boolean;
@@ -273,6 +275,7 @@ function OfflineScene({
   powersRef,
   revealHiders,
   onPowerTaken,
+  onHiderBolt,
   timeOfDay,
   humanIsSeeker,
   humanCanMove,
@@ -382,6 +385,11 @@ function OfflineScene({
             })
         : [];
 
+    const seekers = phase === 'SEEKING' ? list.filter((p) => p.role === 'seeker') : [];
+    const takenSpots = list
+      .filter((p) => !p.isHuman && !p.isOut && p.role === 'hider')
+      .map((p) => p.targetSpotIndex);
+
     list.forEach((bot, i) => {
       if (bot.isHuman || bot.isOut) return;
       const brain = brainsRef.current[i];
@@ -401,20 +409,12 @@ function OfflineScene({
         return;
       }
 
-      if (phase !== 'HIDING') {
-        bot.animState = 'idle'; // stay quietly hidden
+      if (phase !== 'HIDING' && phase !== 'SEEKING') {
+        bot.animState = 'idle';
         return;
       }
-      const [x, y, z] = HIDING_SPOTS[bot.targetSpotIndex % HIDING_SPOTS.length];
-      if (Math.hypot(x - bot.x, z - bot.z) < 2.2) {
-        // Tuck cleanly into the hiding spot (up in tree / inside kenaru / behind cover)
-        bot.x = x;
-        bot.y = y;
-        bot.z = z;
-        bot.animState = 'idle';
-      } else {
-        stepBot(bot, brain, { x, z }, 6.8, dt);
-      }
+      const bolted = stepHider(bot, brain, seekers, takenSpots, level, dt);
+      if (bolted && humanIsSeeker) onHiderBolt();
     });
     noiseRef.current = null;
   });
@@ -932,6 +932,12 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     [flashEvent]
   );
 
+  const handleHiderBolt = useCallback(() => {
+    playHideToggle();
+    vibrate(40);
+    flashEvent('A hider is running! Chase!');
+  }, [flashEvent]);
+
   // Mirror running power-ups into the HUD, re-rendering only when a shown second changes
   useEffect(() => {
     if (phase !== 'SEEKING') {
@@ -1054,6 +1060,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           powersRef={powersRef}
           revealHiders={activePowers.some((p) => p.kind === 'reveal')}
           onPowerTaken={handlePowerTaken}
+          onHiderBolt={handleHiderBolt}
           participantsRef={participantsRef}
           participantsSnapshot={participants}
           phase={phase}

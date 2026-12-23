@@ -336,6 +336,16 @@ export function MenuModals({
           <li className="rule-item">
             <Sparkles size={18} className="rule-icon" />
             <div>
+              <div className="rule-title">Runners</div>
+              <div className="rule-desc">
+                Hider bots bolt to a new spot when they see a seeker coming. Sneak up from behind a
+                wall, or sprint and catch them on the run.
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
               <div className="rule-title">Power-ups</div>
               <div className="rule-desc">
                 Run into a glowing gem. Hiders get Speed, Invisible or Freeze Seekers; Seekers get
