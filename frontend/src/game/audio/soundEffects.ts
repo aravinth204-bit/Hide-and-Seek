@@ -149,6 +149,45 @@ export function playWhistle() {
   osc.stop(now + 0.34);
 }
 
+/** `volume` 0..1, `pan` -1 (left) to 1 (right), `pitch` 1 = medium-sized dog */
+export function playBark(volume: number, pan: number, pitch = 1) {
+  const audio = getSfx();
+  if (!audio || volume <= 0) return;
+  const { ctx, output } = audio;
+  const now = ctx.currentTime;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.5 * volume + 0.001, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+  // A throaty buzz through a "mouth" that opens and closes
+  const mouth = ctx.createBiquadFilter();
+  mouth.type = 'bandpass';
+  mouth.Q.value = 1.2;
+  mouth.frequency.setValueAtTime(700 * pitch, now);
+  mouth.frequency.linearRampToValueAtTime(1300 * pitch, now + 0.05);
+  mouth.frequency.linearRampToValueAtTime(500 * pitch, now + 0.17);
+  for (const detune of [0, 35]) {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.detune.value = detune;
+    osc.frequency.setValueAtTime(260 * pitch, now);
+    osc.frequency.linearRampToValueAtTime(420 * pitch, now + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(150 * pitch, now + 0.17);
+    osc.connect(mouth);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+  mouth.connect(gain);
+  // Older iPhones have no stereo panner
+  if (ctx.createStereoPanner) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+    gain.connect(panner).connect(output);
+  } else {
+    gain.connect(output);
+  }
+}
+
 export function playRadarPing() {
   const audio = getSfx();
   if (!audio) return;

@@ -358,6 +358,16 @@ export function MenuModals({
           <li className="rule-item">
             <Sparkles size={18} className="rule-icon" />
             <div>
+              <div className="rule-title">Guard Dogs</div>
+              <div className="rule-desc">
+                The two dogs bark when a Seeker walks past. Listen where it comes from, or look for
+                the orange ring on the mini-map, and get away in time.
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
               <div className="rule-title">Townspeople</div>
               <div className="rule-desc">
                 Walk or stand next to someone strolling on the road and you blend in: Seekers only

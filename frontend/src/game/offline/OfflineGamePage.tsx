@@ -35,6 +35,7 @@ import {
 import { startMusic, stopMusic } from '../audio/music';
 import { GRAPHICS, getSettings } from '../settings';
 import { Animals } from '../map/Animals';
+import type { Bark } from '../map/barking';
 import { Townspeople } from '../map/Townspeople';
 import { isBlendingIn, type Townsperson } from '../map/townsfolk';
 import { MiniMap } from '../map/MiniMap';
@@ -718,6 +719,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const powersRef = useRef<PowerState>(emptyPowers());
   const townRef = useRef<Townsperson[]>([]);
   const teleportRef = useRef<Teleport | null>(null);
+  const barksRef = useRef<Record<number, Bark>>({});
   const timeLeftRef = useRef(HIDING_DURATION_SECONDS);
   // Score inputs for the current round
   const scoreRef = useRef({ tags: 0, bonus: 0, survived: 0, done: false });
@@ -1342,7 +1344,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         <group visible={room === null}>
           <SmallTownMap />
           <Suspense fallback={null}>
-            <Animals peopleRef={participantsRef} />
+            <Animals peopleRef={participantsRef} barksRef={barksRef} />
           </Suspense>
           <Townspeople townRef={townRef} playersRef={participantsRef} />
         </group>
@@ -1610,6 +1612,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         <MiniMap
           participantsRef={participantsRef}
           powersRef={powersRef}
+          barksRef={barksRef}
           showHidingSpots={!humanIsSeeker}
           showSeekers={!humanIsSeeker && DIFFICULTIES[difficulty].showSeekersOnMap}
         />

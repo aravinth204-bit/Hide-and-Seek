@@ -9,9 +9,12 @@ import {
   type MeshStandardMaterial,
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { playBark } from '../audio/soundEffects';
 import { GRAPHICS, getSettings } from '../settings';
+import { BARK_DISTANCE, createBarkState, stepBarking, type Bark } from './barking';
 import { clampToBounds, resolveHorizontalCollisions } from './collision';
 import { isPathClear, type Point } from './navigation';
+import { ROOMS } from './rooms';
 import { PLAYER_ARENA_LIMIT, SMALL_TOWN_COLLIDERS } from './smallTownData';
 
 interface Species {
@@ -31,6 +34,8 @@ interface Species {
    */
   gait: 'legs' | 'hop' | 'clips';
   hip?: number;
+  /** Barks at seekers, in a voice this high; unset = never */
+  barkPitch?: number;
 }
 
 const model = (name: string) => `/models/animals/${name}.glb`;
@@ -46,6 +51,7 @@ const SPECIES = {
     shyness: 0,
     gait: 'legs',
     hip: 0.4,
+    barkPitch: 1,
   },
   cat: {
     url: model('cat'),
@@ -131,6 +137,8 @@ Object.values(SPECIES).forEach(({ url }) => useGLTF.preload(url));
 
 /** Beyond this an animal is a few pixels tall: skip drawing and animating it */
 const VISIBLE_DISTANCE = 42;
+/** Barks fade out with distance and are silent beyond this */
+const HEARING_DISTANCE = 50;
 
 /** Swings the legs in opposite diagonal pairs; `phase` advances with the distance walked */
 function addLegSwing(
@@ -163,11 +171,16 @@ function addLegSwing(
 
 interface AnimalProps {
   home: Home;
-  /** Everyone who can scare it */
-  peopleRef: React.MutableRefObject<(Point & { animState: string; isOut: boolean })[]>;
+  index: number;
+  /** Everyone who can scare it; the player comes first */
+  peopleRef: React.MutableRefObject<
+    (Point & { animState: string; isOut: boolean; role: string; room: number | null })[]
+  >;
+  /** Filled here with each dog's last bark */
+  barksRef: React.MutableRefObject<Record<number, Bark>>;
 }
 
-function Animal({ home, peopleRef }: AnimalProps) {
+function Animal({ home, index, peopleRef, barksRef }: AnimalProps) {
   const species: Species = SPECIES[home.species];
   const { scene, animations } = useGLTF(species.url);
   const groupRef = useRef<Group>(null);
@@ -225,6 +238,9 @@ function Animal({ home, peopleRef }: AnimalProps) {
     /** Seconds until the next stroll, or until it gives up on the current one */
     timer: Math.random() * species.rest,
     walkWeight: 0,
+    barking: createBarkState(),
+    /** 1 right after a bark, then falls to 0 */
+    jolt: 0,
   });
 
   useFrame(({ camera }, delta) => {
@@ -256,6 +272,39 @@ function Animal({ home, peopleRef }: AnimalProps) {
           if (!isPathClear(s, goal)) continue;
           start(goal, true);
           break;
+        }
+      }
+    }
+
+    if (species.barkPitch) {
+      const seeker = peopleRef.current.find(
+        (p) =>
+          p.role === 'seeker' &&
+          (p.animState === 'walk' || p.animState === 'run') &&
+          Math.hypot(p.x - s.x, p.z - s.z) < BARK_DISTANCE,
+      );
+      s.jolt = Math.max(0, s.jolt - dt * 5);
+      if (stepBarking(s.barking, seeker !== undefined, dt)) {
+        s.jolt = 1;
+        barksRef.current[index] = { x: s.x, z: s.z, at: performance.now() };
+        // Indoors the camera is far outside the town: listen from the front door
+        const room = peopleRef.current[0]?.room ?? null;
+        const ear = room === null ? camera.position : ROOMS[room].door;
+        const dx = s.x - ear.x;
+        const dz = s.z - ear.z;
+        const distance = Math.hypot(dx, dz);
+        const right = camera.matrixWorld.elements; // first column: the camera's right
+        const pan = (dx * right[0] + dz * right[2]) / Math.max(distance, 1);
+        const near = Math.max(0, 1 - distance / HEARING_DISTANCE);
+        // The second dog has a deeper voice, so you learn who is calling
+        playBark(near * near, pan * 0.8, species.barkPitch * (home.position[0] > 0 ? 0.75 : 1.1));
+      }
+      if (s.barking.fit > 0) {
+        s.goal = null;
+        s.timer = 1;
+        if (seeker) {
+          const turn = Math.atan2(seeker.x - s.x, seeker.z - s.z) - s.yaw;
+          s.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 8);
         }
       }
     }
@@ -306,8 +355,8 @@ function Animal({ home, peopleRef }: AnimalProps) {
     stride.phase.value += moved * (species.gait === 'hop' ? 9 : 3.2 / (species.hip ?? 0.3));
     stride.amount.value = s.walkWeight * (s.running ? 0.75 : 0.5);
     const hop = species.gait === 'hop' ? Math.abs(Math.sin(stride.phase.value)) * s.walkWeight : 0;
-    group.position.set(s.x, home.position[1] + hop * 0.1, s.z);
-    group.rotation.set(hop * 0.2, s.yaw, 0);
+    group.position.set(s.x, home.position[1] + hop * 0.1 + s.jolt * 0.08, s.z);
+    group.rotation.set(hop * 0.2 - s.jolt * 0.22, s.yaw, 0, 'YXZ');
 
     const { idle, walk } = clipsRef.current;
     if (walk && idle) {
@@ -325,9 +374,18 @@ function Animal({ home, peopleRef }: AnimalProps) {
   );
 }
 
-/** Dogs, cats and birds living around town. Shy ones bolt from anyone walking near. */
-export const Animals = memo(function Animals({ peopleRef }: Pick<AnimalProps, 'peopleRef'>) {
-  return HOMES.map((home) => (
-    <Animal key={`${home.species}-${home.position}`} home={home} peopleRef={peopleRef} />
+/** Dogs, cats and birds living around town. Shy ones bolt; dogs bark at seekers. */
+export const Animals = memo(function Animals({
+  peopleRef,
+  barksRef,
+}: Pick<AnimalProps, 'peopleRef' | 'barksRef'>) {
+  return HOMES.map((home, index) => (
+    <Animal
+      key={`${home.species}-${home.position}`}
+      home={home}
+      index={index}
+      peopleRef={peopleRef}
+      barksRef={barksRef}
+    />
   ));
 });

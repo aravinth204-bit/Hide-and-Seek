@@ -3,23 +3,28 @@ import { POWERS, type PowerState } from '../offline/powerUps';
 import { BOT_NAMES, type OfflineParticipant } from '../offline/offlineTypes';
 import { canBeFreed } from '../offline/freezeTag';
 import { INTERACTIVE_HIDING_SPOTS } from './hidingSpots';
+import type { Bark } from './barking';
 import { townPosition } from './rooms';
 import { MAP_HALF_SIZE, SMALL_TOWN_COLLIDERS, TREES } from './smallTownData';
 
 interface MiniMapProps {
   participantsRef: React.MutableRefObject<OfflineParticipant[]>;
   powersRef: React.MutableRefObject<PowerState>;
+  barksRef: React.MutableRefObject<Record<number, Bark>>;
   showHidingSpots: boolean;
   showSeekers: boolean;
 }
 
 const SIZE = MAP_HALF_SIZE * 2;
+/** A barking dog shows as a ring that grows for this long after each bark */
+const BARK_MS = 900;
 const OBSTACLES = SMALL_TOWN_COLLIDERS.filter((c) => !c.id.startsWith('tree-'));
 
 /** North-up town map. Markers move by direct DOM updates, so React never re-renders for them. */
 export const MiniMap = memo(function MiniMap({
   participantsRef,
   powersRef,
+  barksRef,
   showHidingSpots,
   showSeekers,
 }: MiniMapProps) {
@@ -27,6 +32,7 @@ export const MiniMap = memo(function MiniMap({
   const seekersRef = useRef<SVGGElement>(null);
   const iceRef = useRef<SVGGElement>(null);
   const pickupsRef = useRef<SVGGElement>(null);
+  const barkRingsRef = useRef<SVGGElement>(null);
 
   useEffect(() => {
     const update = () => {
@@ -56,6 +62,16 @@ export const MiniMap = memo(function MiniMap({
         // Blinks while someone is being freed
         dot.setAttribute('fill', p.thaw > 0 && Date.now() % 400 < 200 ? '#fff' : '#3b82f6');
       });
+      const barks = Object.values(barksRef.current);
+      Array.from(barkRingsRef.current?.children ?? []).forEach((ring, i) => {
+        const bark = barks[i];
+        const age = bark ? (performance.now() - bark.at) / BARK_MS : 1;
+        ring.setAttribute('visibility', age < 1 ? 'visible' : 'hidden');
+        if (age >= 1) return;
+        ring.setAttribute('cx', bark.x.toFixed(1));
+        ring.setAttribute('cy', bark.z.toFixed(1));
+        ring.setAttribute('r', (3 + age * 7).toFixed(1));
+      });
       Array.from(pickupsRef.current?.children ?? []).forEach((mark, i) => {
         const pickup = powersRef.current.pickups[i];
         const shown = pickup && pickup.hiddenFor === 0;
@@ -71,7 +87,7 @@ export const MiniMap = memo(function MiniMap({
     update();
     const id = window.setInterval(update, 100);
     return () => window.clearInterval(id);
-  }, [participantsRef, powersRef, showSeekers]);
+  }, [participantsRef, powersRef, barksRef, showSeekers]);
 
   return (
     <svg
@@ -110,6 +126,11 @@ export const MiniMap = memo(function MiniMap({
       <g ref={iceRef} stroke="#fff" strokeWidth={0.8}>
         {Array.from({ length: BOT_NAMES.length + 1 }, (_, i) => (
           <circle key={i} r={2.8} visibility="hidden" />
+        ))}
+      </g>
+      <g ref={barkRingsRef} fill="none" stroke="#fb923c" strokeWidth={2.4}>
+        {[0, 1].map((i) => (
+          <circle key={i} visibility="hidden" />
         ))}
       </g>
       {showSeekers && (
