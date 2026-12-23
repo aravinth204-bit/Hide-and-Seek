@@ -149,6 +149,18 @@ export function playWhistle() {
   osc.stop(now + 0.34);
 }
 
+/** `pan` -1 (left) to 1 (right) */
+export function connectPanned(ctx: AudioContext, from: AudioNode, to: AudioNode, pan: number) {
+  // Older iPhones have no stereo panner
+  if (ctx.createStereoPanner) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+    from.connect(panner).connect(to);
+  } else {
+    from.connect(to);
+  }
+}
+
 /** `volume` 0..1, `pan` -1 (left) to 1 (right), `pitch` 1 = medium-sized dog */
 export function playBark(volume: number, pan: number, pitch = 1) {
   const audio = getSfx();
@@ -178,14 +190,7 @@ export function playBark(volume: number, pan: number, pitch = 1) {
     osc.stop(now + 0.18);
   }
   mouth.connect(gain);
-  // Older iPhones have no stereo panner
-  if (ctx.createStereoPanner) {
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = pan;
-    gain.connect(panner).connect(output);
-  } else {
-    gain.connect(output);
-  }
+  connectPanned(ctx, gain, output, pan);
 }
 
 export function playRadarPing() {

@@ -40,6 +40,7 @@ interface PlayerControllerProps {
   /** Set to move the player there at once (through a door); cleared when done */
   teleportRef?: React.MutableRefObject<Teleport | null>;
   skin?: Skin;
+  isZombie?: boolean;
   /** Rendered instead of the character (prop disguise) */
   children?: ReactNode;
   touchInputRef?: React.MutableRefObject<TouchInputState>;
@@ -83,6 +84,7 @@ export function PlayerController({
   restAnim = 'idle',
   teleportRef,
   skin,
+  isZombie,
   children,
   touchInputRef,
   onTransformUpdate,
@@ -289,7 +291,7 @@ export function PlayerController({
   return (
     <group ref={playerGroupRef} position={initialPosition}>
       {children ?? (
-        <CharacterModel animStateRef={animStateRef} skin={skin} />
+        <CharacterModel animStateRef={animStateRef} skin={skin} isZombie={isZombie} />
       )}
     </group>
   );

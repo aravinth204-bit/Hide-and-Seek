@@ -1,5 +1,5 @@
 import { CLASSIC_SKIN, SKINS } from '../skins';
-import type { GameMode } from './freezeTag';
+import { GAME_MODES, type GameMode } from './freezeTag';
 import { DIFFICULTIES, type Difficulty } from './offlineTypes';
 
 export interface Progress {
@@ -30,7 +30,7 @@ export function loadProgress(): Progress {
     bestScore: Number(saved.bestScore) || 0,
     difficulty:
       saved.difficulty && saved.difficulty in DIFFICULTIES ? saved.difficulty : 'medium',
-    mode: saved.mode === 'classic' ? 'classic' : 'freeze',
+    mode: saved.mode && saved.mode in GAME_MODES ? saved.mode : 'freeze',
     skin: saved.skin && ownedSkins.includes(saved.skin) ? saved.skin : CLASSIC_SKIN.id,
     ownedSkins,
   };

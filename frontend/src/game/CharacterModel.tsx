@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import {
@@ -14,6 +14,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import type { CharacterAnimState } from './types';
 import { MAIN_CHARACTER_URL, MAIN_LOOK, type Look } from './characters';
 import { CLASSIC_SKIN, skinMaterial, type Skin } from './skins';
+import { findZombieBones, paintZombie, poseZombie } from './zombie';
 
 /** Only the skeleton and clips named after the other states and idles; no mesh */
 const ANIMATIONS_URL = '/models/animations.glb';
@@ -24,6 +25,7 @@ interface CharacterModelProps {
   skin?: Skin;
   /** Which model to use, and how it stands */
   look?: Look;
+  isZombie?: boolean;
   onLoaded?: () => void;
 }
 
@@ -91,6 +93,7 @@ function MixamoCharacter({
   animStateRef,
   skin = CLASSIC_SKIN,
   look = MAIN_LOOK,
+  isZombie = false,
   onLoaded,
 }: CharacterModelProps) {
   const { scene } = useGLTF(look.url);
@@ -106,7 +109,7 @@ function MixamoCharacter({
   const actionRef = useRef<AnimationAction | null>(null);
   const currentAnimRef = useRef<CharacterAnimState | null>(null);
 
-  const { clonedScene, scale, offsetY } = useMemo(() => {
+  const { clonedScene, bones, scale, offsetY } = useMemo(() => {
     const clone = cloneSkinned(scene) as Group;
 
     clone.traverse((child) => {
@@ -130,10 +133,13 @@ function MixamoCharacter({
 
     return {
       clonedScene: clone,
+      bones: findZombieBones(clone),
       scale: computedScale,
       offsetY: computedOffsetY,
     };
   }, [scene, skin, look]);
+
+  useLayoutEffect(() => paintZombie(clonedScene, isZombie), [clonedScene, isZombie]);
 
   useEffect(() => {
     const mixer = new AnimationMixer(clonedScene);
@@ -148,7 +154,7 @@ function MixamoCharacter({
     };
   }, [clonedScene]);
 
-  useFrame((_state, delta) => {
+  useFrame(({ clock }, delta) => {
     const mixer = mixerRef.current;
     if (!mixer) return;
     // The caller hides its own group when this character is out or far away
@@ -171,6 +177,7 @@ function MixamoCharacter({
       }
     }
     mixer.update(Math.min(delta, 0.05));
+    if (isZombie) poseZombie(clonedScene, bones, desired, clock.elapsedTime);
   });
 
   return (
@@ -184,6 +191,7 @@ export function CharacterModel({
   animStateRef,
   look,
   skin = look?.skin ?? CLASSIC_SKIN,
+  isZombie,
   onLoaded,
 }: CharacterModelProps) {
   const fallback = (
@@ -197,6 +205,7 @@ export function CharacterModel({
           animStateRef={animStateRef}
           skin={skin}
           look={look}
+          isZombie={isZombie}
           onLoaded={onLoaded}
         />
       </Suspense>

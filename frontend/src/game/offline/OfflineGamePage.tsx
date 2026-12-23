@@ -35,7 +35,7 @@ import {
   setSoundMuted,
 } from '../audio/soundEffects';
 import { startMusic, stopMusic } from '../audio/music';
-import { loadVoices, playLine } from '../audio/voices';
+import { loadVoices, playLine, prepareVoices, type Voice } from '../audio/voices';
 import { GRAPHICS, getSettings } from '../settings';
 import { Animals } from '../map/Animals';
 import type { Bark } from '../map/barking';
@@ -64,6 +64,7 @@ import { vibrate } from '../haptics';
 import { createBrain, stepHider, stepSeeker, type BotBrain, type SeekTarget } from './botAI';
 import {
   FREEZE_EXTRA_SECONDS,
+  GAME_MODES,
   RESCUE_DISTANCE,
   RESCUE_POINTS,
   canBeFreed,
@@ -75,7 +76,15 @@ import {
 import { enterRoom, leaveRoom } from './houseVisit';
 import { huddlePlace, stepHuddle } from './huddle';
 import { IceBlocks } from './IceBlocks';
+import {
+  INFECTION_SEEK_SECONDS,
+  LAST_SURVIVOR_POINTS,
+  infect,
+  infectedLevel,
+  spreadOut,
+} from './infection';
 import { PowerUpPickups } from './PowerUpPickups';
+import { EARSHOT, SEEKER_LINES, caughtLine, createTalk, speak, stepTalk } from './seekerTalk';
 import {
   POWERS,
   SPEED_BOOST,
@@ -116,11 +125,19 @@ import '../../styles/game.css';
 BOT_LOOKS.forEach(({ url }) => useGLTF.preload(url));
 loadVoices();
 
+/** BOT_NAMES takes turns: a man, a woman. Everyone gets a pitch of their own, zombies a deep one. */
+function voiceOf(index: number, isZombie: boolean): [voice: Voice, pitch: number] {
+  const pitch = 0.94 + (Math.floor((index - 1) / 2) % 5) * 0.035;
+  return [index % 2 === 1 ? 'male' : 'female', isZombie ? pitch * 0.8 : pitch];
+}
+
 interface OfflineBotMeshProps {
   participantRef: React.MutableRefObject<OfflineParticipant[]>;
   index: number;
   label: string;
   isSeeker: boolean;
+  /** Infection mode: seekers are zombies */
+  isZombie: boolean;
   showLabel: boolean;
   /** Freeze mode: stays in the world as ice instead of disappearing */
   staysWhenOut: boolean;
@@ -133,6 +150,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
   index,
   label,
   isSeeker,
+  isZombie,
   showLabel,
   staysWhenOut,
   viewerRoom,
@@ -170,7 +188,11 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
   return (
     <group ref={groupRef}>
       <group ref={bodyRef}>
-        <CharacterModel animStateRef={animStateRef} look={BOT_LOOKS[(index - 1) % BOT_LOOKS.length]} />
+        <CharacterModel
+          animStateRef={animStateRef}
+          look={BOT_LOOKS[(index - 1) % BOT_LOOKS.length]}
+          isZombie={isZombie}
+        />
       </group>
       {showLabel && <Html
         position={[0, 2.25, 0]}
@@ -197,7 +219,7 @@ const OfflineBotMesh = memo(function OfflineBotMesh({
             fontFamily: 'Inter, system-ui, sans-serif',
           }}
         >
-          {isSeeker ? `SEEKER • ${label}` : label}
+          {isSeeker ? `${isZombie ? 'ZOMBIE' : 'SEEKER'} • ${label}` : label}
         </div>
       </Html>}
     </group>
@@ -393,6 +415,7 @@ function OfflineScene({
   );
   const speedScaleRef = useRef(1);
   const hidingForRef = useRef(0);
+  const talkRef = useRef(createTalk());
   const [firstLine] = useState(() => Math.floor(Math.random() * 100));
   const climbRef = useRef<Climb | null>(null);
   const poseRef = useRef<Pose | null>(null);
@@ -413,7 +436,8 @@ function OfflineScene({
         activeHidingSpot?.kind === 'tree' || activeHidingSpot?.kind === 'maadi'
           ? activeHidingSpot
           : null;
-      if (humanIsOut) climbRef.current = null;
+      if (human.turningFor > 0) human.turningFor -= dt;
+      if (humanIsOut || human.turningFor > 0) climbRef.current = null;
       else if (spot && climbRef.current?.top !== spot.hidePos) {
         const foot = { x: spot.interactX, z: spot.interactZ };
         climbRef.current = climbUp({ x, z }, spot.hidePos, spot.kind === 'maadi' ? foot : undefined);
@@ -519,9 +543,14 @@ function OfflineScene({
     }
     const ice = list.filter(canBeFreed);
 
+    const weakLevel = infectedLevel(level);
+    const talk = talkRef.current;
+    talk.gap -= dt;
+
     list.forEach((bot, i) => {
       if (bot.isHuman || bot.isOut) return;
       if (phase === 'FINISHED') {
+        bot.saying = null;
         if (bot.y === 0) bot.animState = reactionTo(winner, bot.role);
         return;
       }
@@ -532,13 +561,39 @@ function OfflineScene({
           bot.animState = 'idle'; // counting at Home Base
           return;
         }
+        if (bot.turningFor > 0) {
+          bot.turningFor -= dt;
+          bot.animState = 'crouch';
+          if (bot.turningFor <= 0) brainsRef.current[i] = createBrain(i * 7);
+          return;
+        }
         if (noiseRef.current) brain.heard = { ...noiseRef.current };
         if (powers.active.freeze) {
           bot.animState = 'idle';
+          bot.saying = null;
           return;
         }
-        const taggedId = stepSeeker(bot, brain, seekTargets, ice, level, dt);
-        if (taggedId) onBotTag(bot.id, taggedId);
+        const taggedId = stepSeeker(bot, brain, seekTargets, ice, bot.isInfected ? weakLevel : level, dt);
+        const listener = watched ?? human;
+        const distance = listener ? townDistance(bot, listener) : Infinity;
+        const isZombie = mode === 'infection';
+        let line = stepTalk(talk, bot, brain, isZombie, distance, dt);
+        if (taggedId) {
+          onBotTag(bot.id, taggedId);
+          line = caughtLine(isZombie);
+          speak(talk, bot, line);
+        }
+        if (line && listener) {
+          const at = townPosition(bot);
+          const ear = townPosition(listener);
+          const yaw = cameraYawRef.current;
+          const side = (at.x - ear.x) * Math.cos(yaw) - (at.z - ear.z) * Math.sin(yaw);
+          const [voice, pitch] = voiceOf(i, isZombie);
+          const isStart = line === SEEKER_LINES[0];
+          // Everyone hears the call that starts the hunt
+          const volume = Math.max(isStart ? 0.4 : 0, 1 - distance / (EARSHOT + 4));
+          void playLine(line, voice, volume, pitch, (side / Math.max(distance, 1)) * 0.8);
+        }
         return;
       }
 
@@ -550,9 +605,7 @@ function OfflineScene({
         // The seeker is counting out of earshot
         if (bot.saying && bot.saying !== before && human && !humanIsSeeker) {
           const distance = Math.hypot(bot.x - human.x, bot.z - human.z);
-          // BOT_NAMES takes turns: a man, a woman. Everyone gets a pitch of their own.
-          const voice = i % 2 === 1 ? 'male' : 'female';
-          const pitch = 0.94 + (Math.floor((i - 1) / 2) % 5) * 0.035;
+          const [voice, pitch] = voiceOf(i, false);
           void playLine(bot.saying, voice, Math.max(0, 1 - distance / 25), pitch);
         }
         if (isInCircle) return;
@@ -565,6 +618,7 @@ function OfflineScene({
       const bolted = stepHider(bot, brain, seekers, takenSpots, list, friend, level, dt);
       if (bolted && humanIsSeeker) onHiderBolt();
     });
+    if (mode === 'infection' && phase === 'SEEKING') spreadOut(list, dt);
     noiseRef.current = null;
     if (watched) {
       const isInView = watched.room !== null && watched.room === room;
@@ -579,6 +633,8 @@ function OfflineScene({
 
   const me = participantsSnapshot.find((p) => p.isHuman);
   const frozenAt = me?.frozenAt;
+  // Set again by the page once the human is back up
+  const isTurning = Boolean(me?.isInfected) && !humanCanMove && phase === 'SEEKING';
 
   const hiddenRoomView =
     room !== null && activeHidingSpot?.kind === 'furniture' ? { ...ROOMS[room].origin, y: 0 } : null;
@@ -637,10 +693,12 @@ function OfflineScene({
             index={idx}
             label={p.name}
             isSeeker={p.role === 'seeker'}
+            isZombie={mode === 'infection' && p.role === 'seeker'}
             // Name tags show through walls: they would give hiders away to a human seeker
             staysWhenOut={mode === 'freeze'}
             viewerRoom={room}
             showLabel={
+              phase !== 'FINISHED' && // would float over the result
               !p.isOut &&
               (!humanIsSeeker ||
                 p.role === 'seeker' ||
@@ -670,11 +728,12 @@ function OfflineScene({
           restAnim={
             phase === 'FINISHED' && me && !humanIsOut
               ? reactionTo(winner, me.role)
-              : activeHidingSpot && !frozenAt
+              : isTurning || (activeHidingSpot && !frozenAt)
               ? 'crouch'
               : 'idle'
           }
           skin={skin}
+          isZombie={mode === 'infection' && humanIsSeeker}
           touchInputRef={touchInputRef}
         >
           {/* Out of sight inside furniture */}
@@ -726,6 +785,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [bonusPoints, setBonusPoints] = useState(0);
   const [radarHint, setRadarHint] = useState('');
   const [round, setRound] = useState(0);
+  /** Infection mode: the human was just caught and is still on the ground */
+  const [isTurning, setIsTurning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [activePowers, setActivePowers] = useState<{ kind: PowerKind; seconds: number }[]>([]);
   const [whistleReady, setWhistleReady] = useState(true);
@@ -852,10 +913,13 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
         safeFor: 0,
         room: null,
         furniture: null,
+        isInfected: false,
+        turningFor: 0,
         saying: null,
       };
     });
 
+    prepareVoices();
     participantsRef.current = roster;
     iceCountRef.current = 0;
     noiseRef.current = null;
@@ -880,6 +944,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     const { x, z, rotation } = roster[0];
     teleportRef.current = { x, z, yaw: rotation };
     setWatchId(null);
+    setIsTurning(false);
     setDisguise('human');
     setStamina(100);
     setHeartPulse(0);
@@ -891,7 +956,9 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
   const seekDuration = useCallback(
     () =>
-      participantsRef.current[0]?.role === 'seeker'
+      mode === 'infection'
+        ? INFECTION_SEEK_SECONDS
+        : participantsRef.current[0]?.role === 'seeker'
         ? DIFFICULTIES[difficulty].seekSeconds + (mode === 'freeze' ? FREEZE_EXTRA_SECONDS : 0)
         : SEEKING_DURATION_SECONDS,
     [difficulty, mode]
@@ -904,11 +971,14 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       tally.done = true;
 
       const me = participantsRef.current[0];
-      const humanWon =
-        me.role === 'seeker' ? winningSide === 'SEEKER'
+      const humanWon = me.isInfected
+        ? false
+        : me.role === 'seeker' ? winningSide === 'SEEKER'
           : winningSide === 'HIDERS' && (mode === 'freeze' || !me.isOut);
       const effort =
-        me.role === 'seeker'
+        me.isInfected
+          ? tally.survived + tally.bonus + tally.tags * 50
+          : me.role === 'seeker'
           ? tally.tags * 50 + (humanWon ? timeLeftRef.current : 0)
           : tally.survived + tally.bonus;
       const score = Math.round(
@@ -936,6 +1006,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       const seeker = list.find((p) => p.id === seekerId);
       const target = list.find((p) => p.id === targetId);
       if (!seeker || !target || target.isOut || target.role !== 'hider') return;
+      if (seeker.turningFor > 0) return;
       if (target.safeFor > 0) return;
 
       // Caught indoors: ends up in the street, where friends can reach the ice
@@ -943,19 +1014,31 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
       if (target.isHuman) setRoom(null);
 
       const caughtBefore = target.iceNumber !== null;
-      target.isOut = true;
+      target.isOut = mode !== 'infection';
       if (!caughtBefore) {
         iceCountRef.current += 1;
         target.iceNumber = iceCountRef.current;
         if (seeker.isHuman) scoreRef.current.tags += 1;
       }
-      if (mode === 'freeze') {
+      if (mode !== 'classic') {
         const hidden = target.isHuman && activeHidingSpot?.room === undefined ? activeHidingSpot : null;
-        freeze(target, hidden ? { x: hidden.interactX, z: hidden.interactZ } : target);
+        const at = hidden ? { x: hidden.interactX, z: hidden.interactZ } : target;
+        if (mode === 'freeze') freeze(target, at);
+        else infect(target, at);
         if (target.isHuman) {
           setActiveHidingSpot(null);
           setDisguise('human');
+          if (mode === 'infection') {
+            teleportRef.current = { x: target.x, z: target.z };
+            // From now on it needs the seekers' power-ups
+            powersRef.current = emptyPowers();
+            setIsTurning(true);
+          }
         }
+      }
+      if (seeker.isHuman) {
+        const isZombie = mode === 'infection';
+        void playLine(caughtLine(isZombie), 'male', 0.9, isZombie ? 0.8 : 1);
       }
       if (seeker.isHuman || target.isHuman) vibrate(target.isHuman ? [200, 80, 200] : 120);
 
@@ -967,12 +1050,25 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
       playIceTag();
       flashEvent(
-        caughtBefore
+        mode === 'infection'
+          ? target.isHuman
+            ? `${seeker.name} got you! You are a ZOMBIE now!`
+            : `${target.name} is a zombie now!`
+          : caughtBefore
           ? `${seeker.name} caught ${target.name} again! Frozen for good.`
           : `ICE #${target.iceNumber}! ${seeker.name} found ${target.name}!`
       );
 
       const hiders = list.filter((p) => p.role === 'hider');
+      if (mode === 'infection') {
+        if (hiders.length > 0) return;
+        if (target.isHuman) scoreRef.current.bonus += LAST_SURVIVOR_POINTS;
+        finishRound(
+          'SEEKER',
+          `Everyone is a zombie! Last survivor: ${target.name}${target.isHuman ? ` (+${LAST_SURVIVOR_POINTS})` : ''}`
+        );
+        return;
+      }
       if (hiders.every((p) => p.isOut)) {
         finishRound(
           'SEEKER',
@@ -1033,7 +1129,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     if (phase !== 'SEEKING') return;
     const list = participantsRef.current;
     const me = list.find((p) => p.isHuman);
-    if (!me || me.role !== 'seeker' || me.isOut) return;
+    if (!me || me.role !== 'seeker' || me.isOut || me.turningFor > 0) return;
 
     let closest: OfflineParticipant | null = null;
     let bestDist = TAG_DISTANCE + 0.01;
@@ -1058,6 +1154,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
 
   const toggleHidingSpot = useCallback(() => {
     const me = participantsRef.current[0];
+    if (me.turningFor > 0) return;
     if (activeHidingSpot) {
       if (activeHidingSpot.kind === 'furniture') {
         me.furniture = null;
@@ -1217,7 +1314,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     const interval = window.setInterval(() => {
       if (phase === 'HIDING') playTick();
       const me = participantsRef.current[0];
-      if (phase === 'SEEKING' && !me.isOut) scoreRef.current.survived += 1;
+      if (phase === 'SEEKING' && me.role === 'hider' && !me.isOut) scoreRef.current.survived += 1;
       let next = timeLeftRef.current - 1;
       if (next <= 0 && phase === 'HIDING') {
         next = seekDuration();
@@ -1354,7 +1451,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const humanIsOut = Boolean(human?.isOut);
   const humanCanMove =
     phase === 'SEEKING'
-      ? !humanIsOut
+      ? !humanIsOut && !isTurning
       : phase === 'HIDING'
       ? !humanIsSeeker
       : false;
@@ -1385,13 +1482,22 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   }, [watched]);
 
   useEffect(() => {
-    if (humanIsOut) {
+    if (humanIsOut || isTurning) {
       Object.assign(touchInputRef.current, { moveX: 0, moveY: 0, jump: false, sprint: false });
     }
-  }, [humanIsOut]);
+  }, [humanIsOut, isTurning]);
 
-  const canHumanTag = phase === 'SEEKING' && humanIsSeeker && !humanIsOut;
-  const totalHiders = participants.filter((p) => p.role === 'hider').length;
+  // The scene counts down, so a paused match does not wake the zombie
+  useEffect(() => {
+    if (!isTurning) return;
+    const id = window.setInterval(() => {
+      if (participantsRef.current[0].turningFor <= 0) setIsTurning(false);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [isTurning]);
+
+  const canHumanTag = phase === 'SEEKING' && humanIsSeeker && !humanIsOut && !isTurning;
+  const totalHiders = participants.filter((p) => p.role === 'hider' || p.isInfected).length;
   const remainingHiders = participants.filter(
     (p) => p.role === 'hider' && !p.isOut
   ).length;
@@ -1512,10 +1618,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
             <Users size={36} color="#22d3ee" />
             <h2 className="winner-title">Offline Mode</h2>
             <p className="winner-reason">
-              {mode === 'freeze'
-                ? 'Caught hiders turn to ice. Friends can free them! '
-                : 'Caught hiders are out. '}
-              First one found is <strong>Ice #1</strong>, the next game&apos;s Seeker!
+              {GAME_MODES[mode].intro} First one found is <strong>Ice #1</strong>, the next
+              game&apos;s Seeker!
             </p>
             <div className="phase-hint">
               <Coins size={14} /> {progress.coins} coins • Best score {progress.bestScore}
@@ -1525,7 +1629,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               aria-label="Game mode"
               style={{ display: 'flex', gap: 8, width: '100%', justifyContent: 'center' }}
             >
-              {(['freeze', 'classic'] as const).map((m) => (
+              {(Object.keys(GAME_MODES) as GameMode[]).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -1533,7 +1637,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
                   className={`toggle-btn ${mode === m ? 'active' : ''}`}
                   onClick={() => updateProgress({ ...progress, mode: m })}
                 >
-                  {m === 'freeze' ? 'Freeze Tag' : 'Classic'}
+                  {GAME_MODES[m].label}
                 </button>
               ))}
             </div>
@@ -1642,7 +1746,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
                 </>
               ) : humanIsSeeker ? (
                 <>
-                  <Crosshair size={13} /> SEEKER
+                  <Crosshair size={13} /> {mode === 'infection' ? 'ZOMBIE' : 'SEEKER'}
                 </>
               ) : (
                 <>
@@ -1654,7 +1758,8 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
               {phase}: {phase === 'HIDING' ? `Count ${countProgress}/${COUNT_MAX}` : `${timeLeft}s`}
             </span>
             <span className="hiders-pill">
-              {remainingHiders} Left • {totalHiders - remainingHiders}/{totalHiders} Iced
+              {remainingHiders} Left • {totalHiders - remainingHiders}/{totalHiders}{' '}
+              {mode === 'infection' ? 'Infected' : 'Iced'}
             </span>
           </div>
           {activePowers.length > 0 && !humanIsOut && (
@@ -1694,7 +1799,11 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           powersRef={powersRef}
           barksRef={barksRef}
           showHidingSpots={!humanIsSeeker}
-          showSeekers={!humanIsSeeker && (humanIsOut || DIFFICULTIES[difficulty].showSeekersOnMap)}
+          showSeekers={
+            humanIsSeeker
+              ? mode === 'infection' // the rest of the pack
+              : humanIsOut || DIFFICULTIES[difficulty].showSeekersOnMap
+          }
           showHiders={humanIsOut}
           watchId={watched?.id ?? null}
         />
@@ -1870,7 +1979,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           <div className="winner-card" style={{ maxWidth: 420 }}>
             <Trophy size={38} color="#facc15" />
             <h2 className="winner-title">
-              {winner === 'SEEKER' ? 'SEEKER WINS!' : 'HIDERS WIN!'}
+              {winner === 'HIDERS' ? 'HIDERS WIN!' : mode === 'infection' ? 'ZOMBIES WIN!' : 'SEEKER WINS!'}
             </h2>
             <p className="winner-reason">{winReason}</p>
             {result && (
@@ -1881,7 +1990,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
             )}
             {iceOnePlayer && (
               <div className="phase-hint" style={{ borderColor: '#f59e0b', color: '#fde68a' }}>
-                Next Game Seeker: <strong>{iceOnePlayer.name} (Ice #1)</strong>
+                Next Game Seeker: <strong>{iceOnePlayer.name} ({mode === 'infection' ? 'caught first' : 'Ice #1'})</strong>
               </div>
             )}
             <div style={{ width: '100%', maxHeight: 160, overflowY: 'auto', textAlign: 'left', fontSize: '0.8rem' }}>
@@ -1900,7 +2009,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
                   >
                     <span>{p.name}</span>
                     <strong style={{ color: p.iceNumber === 1 ? '#facc15' : '#67e8f9' }}>
-                      Ice #{p.iceNumber}
+                      {mode === 'infection' ? 'Zombie' : 'Ice'} #{p.iceNumber}
                     </strong>
                   </div>
                 ))}

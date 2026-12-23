@@ -5,8 +5,16 @@ import { BOT_RADIUS, pickEscapeSpot, type BotBrain } from './botAI';
 import { leaveRoom } from './houseVisit';
 import type { DIFFICULTIES, Difficulty, OfflineParticipant } from './offlineTypes';
 
-/** Freeze: caught hiders turn to ice and friends can free them. Classic: caught means out. */
-export type GameMode = 'freeze' | 'classic';
+/**
+ * Freeze: caught hiders turn to ice and friends can free them. Classic: caught means out.
+ * Infection: the caught become seekers.
+ */
+export const GAME_MODES = {
+  freeze: { label: 'Freeze Tag', intro: 'Caught hiders turn to ice. Friends can free them!' },
+  infection: { label: 'Infection', intro: 'Caught hiders become zombies and hunt the rest!' },
+  classic: { label: 'Classic', intro: 'Caught hiders are out.' },
+};
+export type GameMode = keyof typeof GAME_MODES;
 
 /** Same reach as a tag, so wherever a seeker could catch someone, a friend can free them */
 export const RESCUE_DISTANCE = 2.6;

@@ -9,6 +9,8 @@ const FILES = [
   '/icons/icon-192.png',
   '/voices/male.mp3',
   '/voices/female.mp3',
+  '/voices/seeker-male.mp3',
+  '/voices/seeker-female.mp3',
   '/models/character.glb',
   '/models/animations.glb',
   '/models/people/boy.glb',

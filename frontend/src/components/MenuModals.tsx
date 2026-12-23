@@ -358,6 +358,17 @@ export function MenuModals({
           <li className="rule-item">
             <Sparkles size={18} className="rule-icon" />
             <div>
+              <div className="rule-title">Infection</div>
+              <div className="rule-desc">
+                Pick it before the match. Nobody is ever out: a caught Hider falls down, gets up 3
+                seconds later as a green zombie, and hunts the others. Stay human until time runs
+                out to win. The last one caught gets a Last Survivor bonus (+100).
+              </div>
+            </div>
+          </li>
+          <li className="rule-item">
+            <Sparkles size={18} className="rule-icon" />
+            <div>
               <div className="rule-title">Caught?</div>
               <div className="rule-desc">
                 Use the arrows at the bottom to watch any player still in the game. Everyone shows

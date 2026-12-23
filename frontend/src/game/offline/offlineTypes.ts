@@ -28,6 +28,9 @@ export interface OfflineParticipant {
   /** House this player is in (x and z are then inside its room), and the furniture hidden in */
   room: number | null;
   furniture: number | null;
+  /** Infection mode: caught, so now a seeker too; it lies on the ground for `turningFor` more seconds */
+  isInfected: boolean;
+  turningFor: number;
   /** Shown in a speech bubble */
   saying: string | null;
 }

@@ -156,8 +156,9 @@ export const MiniMap = memo(function MiniMap({
       </g>
       {showSeekers && (
         <g ref={seekersRef} fill="#ef4444" stroke="#fff" strokeWidth={0.8}>
-          <circle r={3} visibility="hidden" />
-          <circle r={3} visibility="hidden" />
+          {BOT_NAMES.map((name) => (
+            <circle key={name} r={3} visibility="hidden" />
+          ))}
         </g>
       )}
       <path ref={meRef} d="M0 -5.5 L4 4.5 L0 2.3 L-4 4.5 Z" fill="#facc15" stroke="#111827" strokeWidth={1} />

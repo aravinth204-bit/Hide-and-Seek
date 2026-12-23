@@ -757,6 +757,7 @@
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 10px;
+  min-width: min-content; /* one long word may be wider than the limit */
   border-radius: 12px 12px 12px 3px;
   background: #fff;
   color: #111827;
