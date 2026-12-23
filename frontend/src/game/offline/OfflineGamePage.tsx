@@ -29,8 +29,12 @@ import {
   playTick,
   playVictory,
   playWhistle,
+  isSoundMuted,
   setSoundMuted,
 } from '../audio/soundEffects';
+import { startMusic, stopMusic } from '../audio/music';
+import { GRAPHICS, getSettings } from '../settings';
+import { MiniMap } from '../map/MiniMap';
 import { SmallTownMap } from '../map/SmallTownMap';
 import {
   PLAYER_ARENA_LIMIT,
@@ -490,7 +494,7 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const [nextSeekerId, setNextSeekerId] = useState<string | null>(null);
   const [nearSpot, setNearSpot] = useState<InteractiveHidingSpot | null>(null);
   const [activeHidingSpot, setActiveHidingSpot] = useState<InteractiveHidingSpot | null>(null);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(isSoundMuted);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
   const [seekerCount, setSeekerCount] = useState<1 | 2>(1);
   const [disguise, setDisguise] = useState<DisguiseKind>('human');
@@ -508,7 +512,14 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
   const { difficulty } = progress;
   const [customization] = useState<CharacterCustomization>(DEFAULT_CUSTOMIZATION);
   const [isMobile] = useState(isMobileDevice);
-  const [mobileDpr, setMobileDpr] = useState(1.5);
+  const [graphics] = useState(() => GRAPHICS[getSettings().graphics]);
+  const [maxDpr, setMaxDpr] = useState(graphics.maxDpr);
+
+  useEffect(() => {
+    if (paused) return;
+    startMusic();
+    return stopMusic;
+  }, [paused]);
 
   const cycleTimeOfDay = () => {
     setTimeOfDay((cur) => (cur === 'day' ? 'sunset' : cur === 'sunset' ? 'night' : 'day'));
@@ -962,14 +973,14 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
     <div className="game-viewport">
       <Canvas
         frameloop={paused ? 'never' : 'always'}
-        shadows={!isMobile}
+        shadows={graphics.shadows}
         camera={{ position: [0, 3.2, 6], fov: 50 }}
-        dpr={isMobile ? [1, mobileDpr] : [1, 1.5]}
-        gl={{ antialias: !isMobile, powerPreference: 'high-performance' }}
+        dpr={[1, maxDpr]}
+        gl={{ antialias: graphics.antialias, powerPreference: 'high-performance' }}
       >
         {/* Weak phones: drop to 1x resolution when FPS stays low */}
-        {isMobile && mobileDpr > 1 && (phase === 'HIDING' || phase === 'SEEKING') && (
-          <PerformanceMonitor onDecline={() => setMobileDpr(1)} />
+        {isMobile && maxDpr > 1 && (phase === 'HIDING' || phase === 'SEEKING') && (
+          <PerformanceMonitor onDecline={() => setMaxDpr(1)} />
         )}
         <SmallTownMap />
         <OfflineScene
@@ -1172,6 +1183,14 @@ export function OfflineGamePage({ onBack }: OfflineGamePageProps) {
           </div>
           {lastEvent && <div className="tag-toast">{lastEvent}</div>}
         </div>
+      )}
+
+      {(phase === 'HIDING' || phase === 'SEEKING') && !humanIsOut && (
+        <MiniMap
+          participantsRef={participantsRef}
+          showHidingSpots={!humanIsSeeker}
+          showSeekers={!humanIsSeeker && DIFFICULTIES[difficulty].showSeekersOnMap}
+        />
       )}
 
       {/* Proximity Heartbeat Screen-Edge Pulse */}

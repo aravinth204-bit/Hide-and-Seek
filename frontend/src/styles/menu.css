@@ -600,3 +600,9 @@
     margin-bottom: 18px;
   }
 }
+
+/* Phones in landscape: scroll inside the window so its buttons stay reachable */
+.modal-card {
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+}

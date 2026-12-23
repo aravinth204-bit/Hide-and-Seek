@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   BookOpen,
+  Camera,
   Clock,
   Eye,
   Info,
@@ -14,6 +15,14 @@ import {
   Monitor,
 } from 'lucide-react';
 import { Modal } from './Modal';
+import { playHideToggle } from '../game/audio/soundEffects';
+import {
+  getSettings,
+  saveSettings,
+  type CameraDistance,
+  type GameSettings,
+  type GraphicsQuality,
+} from '../game/settings';
 
 export type ActiveModal =
   | null
@@ -56,11 +65,12 @@ export function MenuModals({
   const [joinError, setJoinError] = useState('');
   const [isJoining, setIsJoining] = useState(false);
 
-  // Settings UI state (local only)
-  const [masterVolume, setMasterVolume] = useState(75);
-  const [sfxEnabled, setSfxEnabled] = useState(true);
-  const [musicEnabled, setMusicEnabled] = useState(true);
-  const [graphicsQuality, setGraphicsQuality] = useState('high');
+  const [settings, setSettings] = useState(getSettings);
+  const updateSettings = (patch: Partial<GameSettings>) => {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    saveSettings(next);
+  };
 
   const handleClose = () => {
     setCreateFeedback('');
@@ -349,14 +359,15 @@ export function MenuModals({
       >
         <div className="setting-row">
           <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <Volume2 size={16} /> Master Volume ({masterVolume}%)
+            <Volume2 size={16} /> Master Volume ({settings.masterVolume}%)
           </span>
           <input
             type="range"
             min={0}
             max={100}
-            value={masterVolume}
-            onChange={(e) => setMasterVolume(Number(e.target.value))}
+            value={settings.masterVolume}
+            onChange={(e) => updateSettings({ masterVolume: Number(e.target.value) })}
+            onPointerUp={playHideToggle}
             className="range-input"
             aria-label="Master Volume"
           />
@@ -366,10 +377,14 @@ export function MenuModals({
           <span className="field-label">Sound Effects</span>
           <button
             type="button"
-            className={`toggle-btn ${sfxEnabled ? 'active' : ''}`}
-            onClick={() => setSfxEnabled((v) => !v)}
+            className={`toggle-btn ${settings.sfx ? 'active' : ''}`}
+            aria-pressed={settings.sfx}
+            onClick={() => {
+              updateSettings({ sfx: !settings.sfx });
+              playHideToggle(); // silent when just switched off
+            }}
           >
-            {sfxEnabled ? 'ON' : 'OFF'}
+            {settings.sfx ? 'ON' : 'OFF'}
           </button>
         </div>
 
@@ -377,10 +392,11 @@ export function MenuModals({
           <span className="field-label">Background Music</span>
           <button
             type="button"
-            className={`toggle-btn ${musicEnabled ? 'active' : ''}`}
-            onClick={() => setMusicEnabled((v) => !v)}
+            className={`toggle-btn ${settings.music ? 'active' : ''}`}
+            aria-pressed={settings.music}
+            onClick={() => updateSettings({ music: !settings.music })}
           >
-            {musicEnabled ? 'ON' : 'OFF'}
+            {settings.music ? 'ON' : 'OFF'}
           </button>
         </div>
 
@@ -395,13 +411,32 @@ export function MenuModals({
           <select
             id="graphics-quality"
             className="field-select"
-            value={graphicsQuality}
-            onChange={(e) => setGraphicsQuality(e.target.value)}
+            value={settings.graphics}
+            onChange={(e) => updateSettings({ graphics: e.target.value as GraphicsQuality })}
           >
-            <option value="low">Low (Performance)</option>
-            <option value="medium">Medium (Balanced)</option>
-            <option value="high">High (Recommended)</option>
-            <option value="ultra">Ultra</option>
+            <option value="low">Low (Fastest)</option>
+            <option value="medium">Medium (Best for phones)</option>
+            <option value="high">High (Shadows, smooth edges)</option>
+          </select>
+        </div>
+
+        <div className="field-group">
+          <label
+            className="field-label"
+            htmlFor="camera-distance"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+          >
+            <Camera size={16} /> Camera Distance
+          </label>
+          <select
+            id="camera-distance"
+            className="field-select"
+            value={settings.camera}
+            onChange={(e) => updateSettings({ camera: e.target.value as CameraDistance })}
+          >
+            <option value="near">Near</option>
+            <option value="normal">Normal</option>
+            <option value="far">Far</option>
           </select>
         </div>
 

@@ -19,7 +19,8 @@ export interface BotBrain {
   pathGoal: Point | null;
   patrolIndex: number;
   tagCooldown: number;
-  /** Last place a hider was seen */
+  /** Hider being chased, and the last place it was seen */
+  targetId: string | null;
   suspect: Point | null;
   /** Where a whistle came from: goes there first, ignoring anyone out of arm's reach */
   heard: Point | null;
@@ -30,6 +31,7 @@ export const createBrain = (patrolIndex: number): BotBrain => ({
   pathGoal: null,
   patrolIndex,
   tagCooldown: 0,
+  targetId: null,
   suspect: null,
   heard: null,
 });
@@ -112,6 +114,12 @@ export function stepSeeker(
 ): string | null {
   brain.tagCooldown = Math.max(0, brain.tagCooldown - dt);
 
+  // Stick with the current chase unless someone is far closer. Otherwise a bot between
+  // two hiders flips target every frame, re-planning its path and going nowhere.
+  const switchRange = brain.suspect
+    ? Math.hypot(brain.suspect.x - bot.x, brain.suspect.z - bot.z) / 2
+    : Infinity;
+
   let seen: SeekTarget | null = null;
   let seenDist = Infinity;
   for (const h of hiders) {
@@ -121,6 +129,7 @@ export function stepSeeker(
       : h.concealed
       ? CONCEALED_VISION
       : level.vision;
+    if (h.id !== brain.targetId && d > switchRange) continue;
     if (d < range && d < seenDist && canSee(h, bot)) {
       seen = h;
       seenDist = d;
@@ -128,6 +137,7 @@ export function stepSeeker(
   }
 
   if (seen) {
+    brain.targetId = seen.id;
     brain.suspect = { x: seen.x, z: seen.z };
     if (seenDist <= TAG_DISTANCE && brain.tagCooldown <= 0) {
       brain.tagCooldown = 0.8;

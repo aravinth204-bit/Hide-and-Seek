@@ -53,6 +53,7 @@ export const DIFFICULTIES: Record<
     seekSeconds: number;
     radarLastSeconds: number;
     showHiderNames: boolean;
+    showSeekersOnMap: boolean;
     scoreMultiplier: number;
   }
 > = {
@@ -64,6 +65,7 @@ export const DIFFICULTIES: Record<
     seekSeconds: 240,
     radarLastSeconds: 240,
     showHiderNames: true,
+    showSeekersOnMap: true,
     scoreMultiplier: 1,
   },
   medium: {
@@ -74,6 +76,7 @@ export const DIFFICULTIES: Record<
     seekSeconds: 180,
     radarLastSeconds: 90,
     showHiderNames: false,
+    showSeekersOnMap: false,
     scoreMultiplier: 1.5,
   },
   hard: {
@@ -84,6 +87,7 @@ export const DIFFICULTIES: Record<
     seekSeconds: 150,
     radarLastSeconds: 45,
     showHiderNames: false,
+    showSeekersOnMap: false,
     scoreMultiplier: 2,
   },
 };

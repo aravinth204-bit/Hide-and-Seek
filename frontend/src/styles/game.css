@@ -673,3 +673,33 @@
 .hud-back-btn:disabled {
   opacity: 0.45;
 }
+
+.mini-map {
+  position: absolute;
+  top: 68px;
+  left: 16px;
+  width: 130px;
+  height: 130px;
+  border-radius: 12px;
+  border: 2px solid rgba(148, 163, 184, 0.45);
+  opacity: 0.88;
+  pointer-events: none;
+  z-index: 11;
+}
+
+@media (max-width: 768px) {
+  .mini-map {
+    top: 124px;
+    left: 10px;
+    width: 92px;
+    height: 92px;
+  }
+}
+
+@media (max-height: 500px) {
+  .mini-map {
+    top: 58px;
+    width: 96px;
+    height: 96px;
+  }
+}
